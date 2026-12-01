@@ -301,6 +301,10 @@ def _detect_tags(base, seuil):
     if not os.path.isdir(TAGS_DIR):
         return m, 0
     img = cv2.cvtColor(base, cv2.COLOR_RGB2BGR)
+    # recherche grossiere a mi-resolution (4x moins de calcul) : elle ne sert qu'a trouver des zones
+    # candidates, avec un seuil volontairement bas. Le score y est ensuite recalcule EXACTEMENT a pleine
+    # resolution, et la selection finale reste l'algorithme d'origine avec le seuil d'origine.
+    small = cv2.resize(img, (W // 2, H // 2), interpolation=cv2.INTER_AREA)
     for f in sorted(os.listdir(TAGS_DIR)):
         T = cv2.imdecode(np.fromfile(os.path.join(TAGS_DIR, f), np.uint8), cv2.IMREAD_COLOR) \
             if f.lower().endswith((".png", ".jpg")) else None
@@ -311,7 +315,7 @@ def _detect_tags(base, seuil):
             th, tw = tt.shape[:2]
             if th > H or tw > W:
                 continue
-            r = cv2.matchTemplate(img, tt, cv2.TM_CCOEFF_NORMED)
+            r = _scores_tag(img, small, tt, seuil)
             while True:
                 _, mv, _, (x, y) = cv2.minMaxLoc(r)
                 if mv < seuil:
@@ -320,6 +324,30 @@ def _detect_tags(base, seuil):
                     m[max(y - 4, 0):y + th + 4, max(x - 4, 0):x + tw + 4] = 255; n += 1
                 r[max(0, y - th):y + th, max(0, x - tw):x + tw] = -1
     return m, n
+
+
+TAG_SEUIL_GROSSIER = 0.35   # bien plus bas que le seuil final (0.6) : ne sert qu'a ne rater aucun candidat
+TAG_MARGE = 8               # pixels (pleine resolution) autour de chaque candidat grossier
+
+
+def _scores_tag(img, small, tt, seuil):
+    """Carte des scores TM_CCOEFF_NORMED a pleine resolution, calculee exactement mais seulement autour des
+    candidats de la recherche a mi-resolution (ailleurs : -1, donc jamais retenu)."""
+    H, W = img.shape[:2]; th, tw = tt.shape[:2]
+    r = np.full((H - th + 1, W - tw + 1), -1.0, np.float32)
+    ts = cv2.resize(tt, (max(1, tw // 2), max(1, th // 2)), interpolation=cv2.INTER_AREA)
+    if ts.shape[0] > small.shape[0] or ts.shape[1] > small.shape[1] or min(ts.shape[:2]) < 4:
+        return cv2.matchTemplate(img, tt, cv2.TM_CCOEFF_NORMED)   # trop petit pour la mi-resolution
+    rc = cv2.matchTemplate(small, ts, cv2.TM_CCOEFF_NORMED)
+    cand = (rc >= min(TAG_SEUIL_GROSSIER, seuil)).astype(np.uint8)
+    if not cand.any():
+        return r
+    lab, _ = ndimage.label(cand)
+    for sl in ndimage.find_objects(lab):
+        y0 = max(sl[0].start * 2 - TAG_MARGE, 0); y1 = min(sl[0].stop * 2 + TAG_MARGE, r.shape[0])
+        x0 = max(sl[1].start * 2 - TAG_MARGE, 0); x1 = min(sl[1].stop * 2 + TAG_MARGE, r.shape[1])
+        r[y0:y1, x0:x1] = cv2.matchTemplate(img[y0:y1 + th - 1, x0:x1 + tw - 1], tt, cv2.TM_CCOEFF_NORMED)
+    return r
 
 
 def split_bubbles(base, mask):

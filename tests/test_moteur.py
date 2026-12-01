@@ -311,3 +311,36 @@ def test_detection_simultanee_une_seule_fois(client, tmp_path):
     [t.start() for t in th]; [t.join() for t in th]
     apres = sum(1 for h in profil.HISTORIQUE if h["type"] == "detection" and h["page"] == "s.psd")
     assert apres - avant == 1 and len({r["mask"] for r in res}) == 1
+
+
+# ---------------- optimisation 3 : tags ----------------
+def _tags_exhaustif(base, seuil=0.6):
+    """Algorithme d'origine (recherche pleine resolution sur toute la page), pour comparaison."""
+    import cv2
+    H, W = base.shape[:2]; m = np.zeros((H, W), np.uint8); n = 0
+    img = cv2.cvtColor(base, cv2.COLOR_RGB2BGR)
+    for f in sorted(os.listdir(M.TAGS_DIR)):
+        T = cv2.imdecode(np.fromfile(os.path.join(M.TAGS_DIR, f), np.uint8), cv2.IMREAD_COLOR)
+        for s in (0.8, 0.9, 1.0, 1.1, 1.25):
+            tt = cv2.resize(T, None, fx=s, fy=s); th, tw = tt.shape[:2]
+            r = cv2.matchTemplate(img, tt, cv2.TM_CCOEFF_NORMED)
+            while True:
+                _, mv, _, (x, y) = cv2.minMaxLoc(r)
+                if mv < seuil:
+                    break
+                if not m[y + th // 2, x + tw // 2]:
+                    m[max(y - 4, 0):y + th + 4, max(x - 4, 0):x + tw + 4] = 255; n += 1
+                r[max(0, y - th):y + th, max(0, x - tw):x + tw] = -1
+    return m, n
+
+
+def test_tags_identique_a_la_recherche_exhaustive():
+    import cv2
+    rng = np.random.default_rng(1)
+    base = rng.integers(0, 256, (3000, 800, 3), dtype=np.uint8)
+    base = cv2.GaussianBlur(base, (0, 0), 3)                       # fond "dessine"
+    T = cv2.cvtColor(cv2.imread(os.path.join(M.TAGS_DIR, "asurascans.png")), cv2.COLOR_BGR2RGB)
+    for (x, y, s) in [(0, 400, 1.0), (300, 1500, 1.1), (100, 2600, 0.9)]:
+        tt = cv2.resize(T, None, fx=s, fy=s); base[y:y + tt.shape[0], x:x + tt.shape[1]] = tt
+    m1, n1 = M.detect_tags(base); m2, n2 = _tags_exhaustif(base)
+    assert n1 == n2 == 3 and np.array_equal(m1, m2)

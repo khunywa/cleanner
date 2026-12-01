@@ -97,6 +97,27 @@ def test_apply_patches_cumule(tmp_path):
     assert np.abs(comp.astype(int) - ref.astype(int)).max(2)[hors].max() <= 2
 
 
+VRAI_PSD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bench", "data", "ranker_11.psd")
+
+
+@pytest.mark.skipif(not os.path.exists(VRAI_PSD), reason="jeu de test bench/data absent")
+def test_deux_applications_sur_vrai_psd(tmp_path):
+    """Regression : sur un PSD Photoshop, un 2e Appliquer noircissait la zone entre les anciens patchs."""
+    import shutil
+    p = str(tmp_path / "p.psd"); shutil.copy(VRAI_PSD, p)
+    ref = np.array(PSDImage.open(p).composite().convert("RGB"))
+    one = np.ones((50, 50), np.float32)
+    M.apply_patches(p, [(100, 1000, np.full((50, 50, 3), (255, 0, 0), np.float32), one),
+                        (500, 3000, np.full((50, 50, 3), (255, 0, 0), np.float32), one)])
+    M.apply_patches(p, [(300, 8000, np.full((50, 50, 3), (0, 0, 255), np.float32), one)])
+    c = np.array(PSDImage.open(p).composite(force=True).convert("RGB"))
+    hors = np.ones(c.shape[:2], bool)
+    for x, y in [(100, 1000), (500, 3000), (300, 8000)]:
+        hors[y:y + 50, x:x + 50] = False
+    assert np.abs(c.astype(int) - ref.astype(int)).max(2)[hors].max() <= 2
+    assert (c[1000:1050, 100:150] == [255, 0, 0]).all() and (c[8000:8050, 300:350] == [0, 0, 255]).all()
+
+
 def test_load_masque_et_backup_unique(tmp_path):
     p = str(tmp_path / "page.psd")
     psd = PSDImage.new("RGB", (100, 100))

@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clean Texte</title>
+<style>
+:root{
+  --bg:#111317; --panel:#181b21; --panel2:#1f232b; --line:#2b3039; --text:#e7e9ee; --muted:#8c93a1;
+  --accent:#ff4d6d; --accent2:#ff7a90; --ok:#3ecf8e; --warn:#f5b546;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px;cursor:pointer}
+button:hover{border-color:#3d4450}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.primary:hover{background:var(--accent2)}
+button.on{border-color:var(--accent);color:var(--accent2)}
+input,textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
+textarea{resize:vertical;min-height:58px}
+.app{display:grid;grid-template-columns:300px 1fr;height:100vh}
+.app.has-results{grid-template-columns:300px 1fr 360px}
+@media (max-width:1100px){.app{grid-template-columns:250px 1fr}.app.has-results{grid-template-columns:250px 1fr 280px}}
+aside,.results{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
+.results{border-right:0;border-left:1px solid var(--line);display:none;flex-direction:column}
+.app.has-results .results{display:flex}
+.sec{padding:14px 16px;border-bottom:1px solid var(--line)}
+.sec h3{margin:0 0 10px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.brand{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.brand b{font-size:16px}.brand small{color:var(--muted);display:block;font-size:11px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.row{display:flex;gap:6px;align-items:center}
+.files{margin-top:8px;max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.files div{padding:6px 8px;border-radius:6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.files div:hover{background:var(--panel2)}
+.files div.cur{background:#2a1820;color:var(--accent2)}
+.files div i{font-style:normal;color:var(--muted);font-size:11px;margin-left:6px}
+.files div b{font-weight:600;font-size:11px;margin-left:6px;padding:0 5px;border-radius:4px;background:var(--panel2);color:var(--muted)}
+.files div b.ok{background:#173a2a;color:var(--ok)}.files div b.run{background:#3a2a12;color:var(--warn)}.files div b.ready{background:#2a1820;color:var(--accent2)}
+.batch{display:flex;flex-direction:column;gap:5px;margin-top:10px}
+.batch button{text-align:left}
+.drop{border:1.5px dashed #3d4450;border-radius:10px;padding:16px 10px;text-align:center;cursor:pointer;transition:.15s}
+.drop:hover,.drop.over{border-color:var(--accent);background:#21161b}
+.drop b{display:block}.drop small{color:var(--muted)}
+.dropall{position:fixed;inset:0;z-index:40;background:#ff4d6d22;border:3px dashed var(--accent);display:none;align-items:center;justify-content:center;font-size:22px;font-weight:700;pointer-events:none}
+.dropall.on{display:flex}
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.opts{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px;font-size:13px}
+.opts label{display:flex;gap:5px;align-items:center;cursor:pointer}
+.opts input{width:auto;accent-color:var(--accent)}
+.range{display:flex;align-items:center;gap:8px;margin-top:10px}
+.range input{padding:0}
+.range span{min-width:44px;text-align:right;color:var(--muted)}
+.q{display:flex;flex-direction:column;gap:6px}
+.q label{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.q label:has(input:checked){border-color:var(--accent);background:#21161b}
+.q input{width:auto;margin-top:3px;accent-color:var(--accent)}
+.q small{display:block;color:var(--muted)}
+.hint{color:var(--muted);font-size:12px;margin-top:6px}
+.progress{height:6px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.status{margin-top:8px;color:var(--muted);font-size:12px;min-height:16px}
+.status.err{color:var(--accent2)}
+kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:11px}
+main{position:relative;overflow:hidden;display:flex;flex-direction:column}
+.bar{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.bar .sp{flex:1}
+.bar button{white-space:nowrap}
+.bar .name{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stage{flex:1;overflow:auto;padding:24px;background:repeating-conic-gradient(#14171c 0 25%,#111317 0 50%) 0 0/24px 24px}
+.page{position:relative;margin:0 auto;box-shadow:0 10px 40px #0008}
+.page img,.page canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.page img{position:relative;height:auto;user-select:none;-webkit-user-drag:none}
+#mask{opacity:.5;cursor:none;touch-action:none}
+.zone{position:absolute;border:2px dashed var(--warn);border-radius:4px;pointer-events:none}
+.zone span{position:absolute;top:-24px;left:-2px;background:var(--warn);color:#111;font-weight:700;font-size:12px;padding:2px 7px;border-radius:4px}
+#cursor{position:fixed;pointer-events:none;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000a;transform:translate(-50%,-50%);display:none;z-index:10}
+.empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:40px}
+.empty b{display:block;color:var(--text);font-size:18px;margin-bottom:6px}
+.zcard{padding:14px 16px;border-bottom:1px solid var(--line)}
+.zcard header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.zcard header b{font-size:14px}
+.thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.thumb{position:relative;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:var(--bg);aspect-ratio:1}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb em{position:absolute;left:4px;bottom:4px;background:#000b;color:#fff;font-style:normal;font-size:11px;padding:1px 6px;border-radius:4px}
+.thumb.sel{border-color:var(--accent)}
+.thumb.sel em{background:var(--accent)}
+.applybar{position:sticky;bottom:0;margin-top:auto;padding:12px 16px;background:var(--panel);border-top:1px solid var(--line)}
+.applybar button{width:100%;padding:10px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ok);color:#06120c;font-weight:600;padding:10px 16px;border-radius:8px;display:none;z-index:20}
+.big{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;z-index:30;cursor:zoom-out}
+.big img{max-width:92vw;max-height:92vh;image-rendering:auto}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside>
+    <div class="brand"><div class="dot"></div><div><b>Clean Texte</b><small id="gpu">…</small></div></div>
+
+    <div class="sec">
+      <h3>1 · Fichiers</h3>
+      <div class="drop" id="dropBox"><b>Glisse tes PSD ici</b><small>ou clique pour les choisir</small></div>
+      <input type="file" id="pick" accept=".psd" multiple hidden>
+      <div class="files" id="files"></div>
+      <div class="batch">
+        <button id="bDetect" disabled title="Détecte le texte de toutes les pages de la liste">✨ Détecter toutes les pages</button>
+        <button id="bClean" disabled title="Génère toutes les pages (détecte d'abord celles sans masque)">🚀 Nettoyer toutes les pages</button>
+        <button id="bApply" disabled title="Écrit le résultat de chaque page prête dans son PSD">💾 Appliquer à toutes les pages</button>
+        <button id="bZip" disabled title="Télécharge toutes les pages enregistrées dans un seul .zip">📦 Tout télécharger (zip)</button>
+        <input id="outDir" placeholder="Dossier où enregistrer (facultatif)" title="Ex : C:\Users\...\161 [stitched] — chaque page enregistrée y est copiée directement">
+      </div>
+      <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">ou ouvrir un dossier par son chemin</summary>
+        <div class="row" style="margin-top:6px"><input id="dir" placeholder="Dossier contenant les PSD"><button id="ls">OK</button></div></details>
+    </div>
+
+    <div class="sec">
+      <h3>2 · Masque</h3>
+      <button id="detect" style="width:100%;margin-bottom:6px" disabled>✨ Détecter automatiquement</button>
+      <div class="opts">
+        <label><input type="checkbox" id="oTexte" checked> Texte</label>
+        <label><input type="checkbox" id="oTags" checked> Tags de sites</label>
+        <label><input type="checkbox" id="oSfx"> SFX</label>
+      </div>
+      <details style="margin-bottom:10px"><summary class="hint" style="cursor:pointer">Ne jamais effacer (titres, logos, crédits…)</summary>
+        <textarea id="ignore" style="margin-top:6px;min-height:110px;font-size:12px"></textarea>
+        <button id="ignoreSave" style="margin-top:4px;width:100%">Enregistrer la liste</button>
+        <div class="hint">Un texte par ligne. Le texte coréen n'est jamais effacé (sauf SFX coché). Un dialogue qui cite un de ces noms est quand même effacé.</div>
+      </details>
+      <div class="tools">
+        <button id="tBrush" class="on" title="B">🖌 Pinceau</button>
+        <button id="tErase" title="E">⌫ Gomme</button>
+        <button id="undo" title="Ctrl+Z">↶ Annuler</button>
+        <button id="clear">Effacer tout</button>
+      </div>
+      <div class="range"><input type="range" id="size" min="4" max="150" value="28"><span id="sizeV">28 px</span></div>
+      <div class="hint">Détecte automatiquement, puis corrige : gomme ce qu'il faut garder, peins ce qui manque. Le texte dans une bulle unie est rempli directement, sans IA.<br>Peins sur les textes à effacer, contour compris. <kbd>B</kbd> pinceau, <kbd>E</kbd> gomme, <kbd>[</kbd> <kbd>]</kbd> taille, <kbd>M</kbd> cacher le masque.</div>
+    </div>
+
+    <div class="sec">
+      <h3>3 · Qualité</h3>
+      <div class="q" id="q">
+        <label><input type="radio" name="q" value="rapide"><div><b>Rapide</b><small>2 versions · ≈ 35 s par zone</small></div></label>
+        <label><input type="radio" name="q" value="normal" checked><div><b>Normal</b><small>4 versions · ≈ 1 min par zone</small></div></label>
+        <label><input type="radio" name="q" value="max"><div><b>Max</b><small>6 versions + finition · ≈ 2 min 40 par zone</small></div></label>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>4 · Décor (facultatif)</h3>
+      <textarea id="prompt" placeholder="ex : glowing green swords, bright sky, black speed lines"></textarea>
+      <div class="hint">Décris ce qu'il y a derrière le texte, en anglais de préférence. Ça évite que l'IA invente des personnages.</div>
+    </div>
+
+    <div class="sec">
+      <button class="primary" id="gen" style="width:100%;padding:10px" disabled>Générer</button>
+      <div class="progress"><i id="bar"></i></div>
+      <div class="status" id="status"></div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="bar">
+      <span class="name" id="docname">Aucun fichier ouvert</span><span class="sp"></span>
+      <button id="dl" title="Télécharger le PSD" disabled>⬇ PSD</button>
+      <button id="cmp" title="A" disabled>Avant / Après</button>
+      <button id="zOut">−</button><button id="zFit">Ajuster</button><button id="zIn">+</button>
+    </div>
+    <div class="stage" id="stage">
+      <div class="page" id="page" style="display:none">
+        <img id="img" alt="">
+        <canvas id="bubbles"></canvas>
+        <canvas id="preview"></canvas>
+        <canvas id="mask"></canvas>
+        <div id="zonesLayer"></div>
+      </div>
+      <div class="empty" id="empty"><div><b>Ouvre un PSD</b>Indique le dossier à gauche, puis clique sur un fichier.</div></div>
+    </div>
+  </main>
+
+  <section class="results" id="results">
+    <div class="sec" style="padding-bottom:10px"><h3 style="margin:0">Choisis une version par zone</h3>
+      <div class="hint">Clique sur une vignette pour la voir sur la page. Double-clic pour l'agrandir. « Original » garde la zone telle quelle.</div></div>
+    <div id="zcards"></div>
+    <div class="applybar"><button class="primary" id="apply" disabled>Appliquer au PSD</button>
+      <div class="hint" style="text-align:center">Écrit dans le calque « Clean texte » de ton fichier. Une copie de l'original est gardée dans le dossier backup.</div></div>
+  </section>
+</div>
+<div id="cursor"></div>
+<div class="dropall" id="dropAll">Lâche les PSD pour les ouvrir</div>
+<div class="toast" id="toast"></div>
+<div class="big" id="big"><img alt=""></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const st = { doc:null, tool:'brush', size:28, zoom:1, strokes:[], initMask:null, job:null, zones:[], choices:{}, showMask:true, before:false };
+const img=$('#img'), mask=$('#mask'), mctx=mask.getContext('2d'), prev=$('#preview'), pctx=prev.getContext('2d'), bub=$('#bubbles'), bctx=bub.getContext('2d');
+const store = { get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}} };
+
+async function api(url, body){
+  const r = await fetch(url, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {});
+  if(!r.ok){ let m=r.statusText; try{m=(await r.json()).detail||m}catch(e){} throw new Error(m) }
+  return r.json();
+}
+function status(t, err){ const s=$('#status'); s.textContent=t||''; s.classList.toggle('err',!!err) }
+function toast(t){ const e=$('#toast'); e.textContent=t; e.style.display='block'; clearTimeout(toast.t); toast.t=setTimeout(()=>e.style.display='none',3500) }
+
+// ---------- fichiers ----------
+// st.files : [{name, path, handle?, drop?}] — handle = acces au fichier d'origine (Chrome/Edge) pour y reecrire le resultat
+st.files=[];
+// st.pages[path] : etat de chaque page {w,h, strokes, initMask, job:{id,state}, choices, badge:[texte,classe]}
+st.pages={};
+const page=p=>st.pages[p]||(st.pages[p]={strokes:[],initMask:null,job:null,choices:{},badge:null});
+function setBadge(p,txt,cls){ page(p).badge=txt?[txt,cls||'']:null; renderFiles() }
+function renderFiles(){
+  const f=$('#files'); f.innerHTML='';
+  st.files.forEach(x=>{ const d=document.createElement('div'); d.title=x.path; d.dataset.path=x.path;
+    const bd=st.pages[x.path]&&st.pages[x.path].badge;
+    d.innerHTML=`${x.name.replace(/</g,'&lt;')}<i>${x.drop?(x.handle?'↩ original':'copie'):''}</i>${bd?`<b class="${bd[1]}">${bd[0]}</b>`:''}`;
+    d.onclick=()=>openDoc(x.path); if(st.doc&&st.doc.path===x.path) d.classList.add('cur'); f.appendChild(d) });
+  const busy=!!st.batch;
+  $('#bDetect').disabled=$('#bClean').disabled=busy||!st.files.length;
+  $('#bApply').disabled=busy||!Object.values(st.pages).some(p=>p.job&&p.job.state==='fini');
+  $('#bZip').disabled=busy||!savedPaths().length;
+}
+const savedPaths=()=>st.files.map(x=>x.path).filter(p=>st.pages[p]&&st.pages[p].badge&&st.pages[p].badge[1]==='ok');
+async function listDir(){
+  const dir=$('#dir').value.trim(); if(!dir) return;
+  try{
+    const r=await api('/api/list?dir='+encodeURIComponent(dir));
+    store.set('dir', r.dir);
+    st.files=st.files.filter(x=>x.drop).concat(r.files);
+    if(!r.files.length) status('Aucun PSD dans ce dossier.',true);
+    renderFiles();
+  }catch(e){ status(e.message,true) }
+}
+function uploadOne(file, handle){
+  return new Promise((ok,ko)=>{
+    const x=new XMLHttpRequest(); x.open('PUT','/api/upload?name='+encodeURIComponent(file.name));
+    x.upload.onprogress=e=>{ if(e.lengthComputable){ status(`Import de ${file.name} : ${Math.round(100*e.loaded/e.total)} %`); $('#bar').style.width=(100*e.loaded/e.total)+'%' } };
+    x.onload=()=>{ if(x.status!==200){ let m=x.statusText; try{m=JSON.parse(x.responseText).detail||m}catch(e){} return ko(new Error(m)) }
+      const r=JSON.parse(x.responseText); const e={name:r.name,path:r.path,handle,drop:true}; st.files.unshift(e); renderFiles(); ok(e) };
+    x.onerror=()=>ko(new Error('Import impossible')); x.send(file);
+  });
+}
+async function importFiles(list){  // list : [{file, handle}]
+  list=list.filter(x=>x.file && /\.psd$/i.test(x.file.name));
+  if(!list.length){ status('Glisse des fichiers .psd',true); return }
+  let first=null;
+  for(const x of list){ try{ const e=await uploadOne(x.file,x.handle); first=first||e }catch(e){ status(e.message,true) } }
+  $('#bar').style.width='0';
+  if(first) openDoc(first.path);
+}
+// glisser-deposer sur toute la fenetre
+let dragDepth=0;
+addEventListener('dragenter',e=>{ if([...e.dataTransfer.types].includes('Files')){ dragDepth++; $('#dropAll').classList.add('on') } });
+addEventListener('dragleave',()=>{ if(--dragDepth<=0){ dragDepth=0; $('#dropAll').classList.remove('on') } });
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{
+  e.preventDefault(); dragDepth=0; $('#dropAll').classList.remove('on');
+  const items=[...e.dataTransfer.items].filter(i=>i.kind==='file');
+  const hs=items.map(i=>i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(()=>null) : Promise.resolve(null)); // a appeler tout de suite
+  const files=items.map(i=>i.getAsFile());
+  Promise.all(hs).then(h=>importFiles(files.map((f,k)=>({file:f, handle:h[k]&&h[k].kind==='file'?h[k]:null}))));
+});
+$('#dropBox').onclick=async()=>{
+  if(window.showOpenFilePicker){
+    try{ const hs=await showOpenFilePicker({multiple:true,types:[{description:'Photoshop',accept:{'image/vnd.adobe.photoshop':['.psd']}}]});
+      importFiles(await Promise.all(hs.map(async h=>({file:await h.getFile(), handle:h})))) }catch(e){}
+  } else $('#pick').click();
+};
+$('#pick').onchange=e=>{ importFiles([...e.target.files].map(f=>({file:f,handle:null}))); e.target.value='' };
+function downloadDoc(path){ const a=document.createElement('a'); a.href='/api/download?path='+encodeURIComponent(path); a.download=''; document.body.appendChild(a); a.click(); a.remove() }
+$('#dl').onclick=()=>{ if(st.doc) downloadDoc(st.doc.path) };
+function savePage(){  // memorise le masque de la page affichee avant d'en ouvrir une autre
+  if(!st.doc) return; const pg=page(st.doc.path); pg.strokes=st.strokes; pg.initMask=st.initMask;
+}
+async function openDoc(path){
+  savePage(); status('Ouverture…');
+  try{
+    const r=await api('/api/open',{path});
+    st.doc={path, w:r.w, h:r.h, v:r.v};
+    const pg=page(path); pg.w=r.w; pg.h=r.h;
+    document.querySelectorAll('.files div').forEach(d=>d.classList.toggle('cur', d.dataset.path===path));
+    const fe=st.files.find(x=>x.path===path); $('#docname').textContent=fe&&fe.drop?fe.name:path; $('#dl').disabled=false;
+    for(const c of [mask,prev,bub]){ c.width=r.w; c.height=r.h }
+    resetResults(); st.job=pg.job; st.choices=pg.choices;
+    st.strokes=pg.strokes; st.initMask=pg.initMask;
+    if(!pg.loaded && r.mask){ const m=new Image(); await new Promise(ok=>{ m.onload=ok; m.src=r.mask }); st.initMask=pg.initMask=m }
+    pg.loaded=true; redrawMask();
+    await new Promise((ok,ko)=>{ img.onload=ok; img.onerror=()=>ko(new Error('Image illisible')); img.src=`/api/image?path=${encodeURIComponent(path)}&v=${r.v}` });
+    $('#empty').style.display='none'; $('#page').style.display='block';
+    fit(); $('#gen').disabled=!!(st.job&&st.job.state==='en cours'); $('#detect').disabled=false;
+    status(r.mask&&!pg.strokes.length ? 'Calque « masque » du PSD chargé.' : '');
+    if(st.job) poll();  // reaffiche les versions deja generees (ou la progression) de cette page
+  }catch(e){ status(e.message,true) }
+}
+
+// ---------- zoom ----------
+function setZoom(z){ if(!st.doc) return; st.zoom=Math.max(.1,Math.min(4,z)); const p=$('#page'); p.style.width=st.doc.w*st.zoom+'px'; drawZones() }
+function fit(){ const s=$('#stage'); setZoom(Math.min(1,(s.clientWidth-48)/st.doc.w)) }
+$('#zIn').onclick=()=>setZoom(st.zoom*1.25); $('#zOut').onclick=()=>setZoom(st.zoom/1.25); $('#zFit').onclick=fit;
+$('#stage').addEventListener('wheel',e=>{ if(e.ctrlKey){ e.preventDefault(); setZoom(st.zoom*(e.deltaY<0?1.1:1/1.1)) } },{passive:false});
+
+// ---------- masque ----------
+function setTool(t){ st.tool=t; $('#tBrush').classList.toggle('on',t==='brush'); $('#tErase').classList.toggle('on',t==='erase') }
+function setSize(v){ st.size=Math.max(4,Math.min(150,Math.round(v))); $('#size').value=st.size; $('#sizeV').textContent=st.size+' px' }
+$('#tBrush').onclick=()=>setTool('brush'); $('#tErase').onclick=()=>setTool('erase');
+$('#size').oninput=e=>setSize(+e.target.value);
+$('#undo').onclick=()=>{ st.strokes.pop(); redrawMask() };
+$('#clear').onclick=()=>{ st.strokes=[]; st.initMask=null; redrawMask() };
+
+function drawSeg(s, a, b, ctx=mctx){
+  ctx.globalCompositeOperation = s.tool==='erase' ? 'destination-out' : 'source-over';
+  ctx.strokeStyle=ctx.fillStyle='#ff2850'; ctx.lineWidth=s.size; ctx.lineCap=ctx.lineJoin='round';
+  ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+}
+function paintMask(ctx, init, strokes){
+  ctx.globalCompositeOperation='source-over'; ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
+  if(init) ctx.drawImage(init,0,0);
+  for(const s of strokes){
+    if(s.img){ ctx.globalCompositeOperation='source-over'; ctx.drawImage(s.img,0,0); continue }
+    const p=s.pts; drawSeg(s,p[0],p[0],ctx); for(let i=1;i<p.length;i++) drawSeg(s,p[i-1],p[i],ctx) }
+}
+function redrawMask(){ paintMask(mctx, st.initMask, st.strokes) }
+function canvasEmpty(ctx){
+  const d=ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height).data;
+  for(let i=3;i<d.length;i+=4) if(d[i]>10) return false; return true;
+}
+function maskOf(path){  // PNG du masque d'une page (affichee ou non), null si vide
+  if(st.doc&&st.doc.path===path) return maskEmpty()?null:mask.toDataURL('image/png');
+  const pg=st.pages[path]; if(!pg||!pg.w||(!pg.initMask&&!pg.strokes.length)) return null;
+  const c=document.createElement('canvas'); c.width=pg.w; c.height=pg.h; const ctx=c.getContext('2d');
+  paintMask(ctx, pg.initMask, pg.strokes); return canvasEmpty(ctx)?null:c.toDataURL('image/png');
+}
+async function detectPage(path){  // ajoute la detection au masque de la page (affichee ou non)
+  const r=await api('/api/detect',{path, texte:$('#oTexte').checked, sfx:$('#oSfx').checked, tags:$('#oTags').checked});
+  const pg=page(path); pg.w=r.w; pg.h=r.h;
+  if(r.mask){
+    const im=new Image(); await new Promise(ok=>{ im.onload=ok; im.src=r.mask });
+    if(st.doc&&st.doc.path===path){ st.strokes.push({img:im}); redrawMask(); if(!st.showMask) toggleMask() }
+    else pg.strokes.push({img:im});
+  }
+  return r;
+}
+$('#detect').onclick=async()=>{
+  if(!st.doc) return; const b=$('#detect'); b.disabled=true; status('Détection du texte…');
+  try{
+    const r=await detectPage(st.doc.path);
+    if(!r.mask){ status('Rien détecté.'); return }
+    setBadge(st.doc.path,'masque');
+    status(`${r.zones} bloc(s) de texte${r.tags?` + ${r.tags} tag(s)`:''} détecté(s). Vérifie le masque, puis Générer. (Ctrl+Z annule la détection)`);
+  }catch(e){ status(e.message,true) } finally{ b.disabled=false }
+};
+function pos(e){ const r=mask.getBoundingClientRect(); return [(e.clientX-r.left)/st.zoom,(e.clientY-r.top)/st.zoom] }
+let cur=null;
+mask.addEventListener('pointerdown',e=>{
+  if(e.button!==0) return; try{ mask.setPointerCapture(e.pointerId) }catch(_){}
+  cur={tool:st.tool,size:st.size,pts:[pos(e)]}; st.strokes.push(cur); drawSeg(cur,cur.pts[0],cur.pts[0]);
+});
+mask.addEventListener('pointermove',e=>{
+  const c=$('#cursor'); c.style.display='block'; c.style.left=e.clientX+'px'; c.style.top=e.clientY+'px';
+  c.style.width=c.style.height=st.size*st.zoom+'px';
+  if(!cur) return; const p=pos(e); drawSeg(cur,cur.pts[cur.pts.length-1],p); cur.pts.push(p);
+});
+mask.addEventListener('pointerup',()=>cur=null);
+mask.addEventListener('pointerleave',()=>{ $('#cursor').style.display='none' });
+function maskEmpty(){ return canvasEmpty(mctx) }
+function toggleMask(){ st.showMask=!st.showMask; mask.style.opacity=st.showMask?.5:0 }
+
+// ---------- generation ----------
+document.querySelectorAll('input[name=q]').forEach(r=>r.onchange=()=>store.set('q',r.value));
+async function startJob(path, maskData){
+  const qualite=document.querySelector('input[name=q]:checked').value;
+  const r=await api('/api/generate',{path, mask:maskData, qualite, prompt:$('#prompt').value});
+  const pg=page(path); pg.job={id:r.job,state:'en cours',path,batch:!!st.batch}; pg.choices={};
+  setBadge(path,'génération…','run');
+  if(st.doc&&st.doc.path===path){ resetResults(); st.job=pg.job; st.choices=pg.choices; $('#gen').disabled=true; poll() }
+  return pg.job;
+}
+async function waitJob(job, onInfo){  // attend la fin d'une generation (page affichee ou non)
+  for(;;){
+    const j=await api('/api/job/'+job.id); job.state=j.state; onInfo&&onInfo(j);
+    if(j.state!=='en cours'){ setBadge(job.path, j.state==='fini'?'prêt':'erreur', j.state==='fini'?'ready':''); return j }
+    await new Promise(r=>setTimeout(r,1000));
+  }
+}
+$('#gen').onclick=async()=>{
+  if(!st.doc) return;
+  if(maskEmpty()){ status('Le masque est vide : peins d\'abord sur les textes.',true); return }
+  $('#gen').disabled=true; status('Envoi…'); $('#bar').style.width='0';
+  try{ await startJob(st.doc.path, mask.toDataURL('image/png')) }
+  catch(e){ status(e.message,true); $('#gen').disabled=false }
+};
+function fmt(s){ s=Math.round(s); return s>=60 ? Math.floor(s/60)+' min '+String(s%60).padStart(2,'0') : s+' s' }
+async function poll(){  // affiche la progression / les versions de la generation de la page affichee
+  const job=st.job; if(!job||!st.doc||st.doc.path!==job.path) return;
+  try{
+    const j=await api('/api/job/'+job.id); if(st.job!==job) return; job.state=j.state;
+    const pct=Math.min(100,100*j.done/Math.max(1,j.total));
+    if(!st.batch&&!job.batch){ $('#bar').style.width=(j.state==='fini'?100:pct)+'%';
+      status(j.message+(j.state==='en cours'&&j.eta!=null?` · ${Math.round(pct)} % · reste ≈ ${fmt(j.eta)}`:''), j.state==='erreur') }
+    if(j.nbulles && !st.bulles) addBulles(j.nbulles, j.bulles_box);
+    while(st.zones.length<j.zones.length) addZone(j.zones[st.zones.length], st.zones.length);
+    if(j.state==='en cours') return setTimeout(poll,700);
+    if(j.state==='fini') setBadge(job.path,'prêt','ready');
+    $('#gen').disabled=false; updateApply();
+  }catch(e){ status(e.message,true); $('#gen').disabled=false }
+}
+function resetResults(){
+  if(!st.showMask) toggleMask();
+  st.zones=[]; st.choices={}; st.bulles=null; $('#zcards').innerHTML=''; $('#zonesLayer').innerHTML='';
+  pctx.clearRect(0,0,prev.width,prev.height); bctx.clearRect(0,0,bub.width,bub.height); $('#app').classList.remove('has-results');
+  $('#apply').disabled=true; $('#cmp').disabled=true; st.before=false; prev.style.display=bub.style.display=''; $('#cmp').classList.remove('on');
+}
+function addBulles(n, box){
+  st.bulles={n, box}; if(st.showMask) toggleMask();
+  $('#app').classList.add('has-results'); $('#cmp').disabled=false;
+  const card=document.createElement('div'); card.className='zcard';
+  card.innerHTML=`<header><b>Bulles et fonds simples</b></header><label class="row" style="cursor:pointer;gap:10px">
+    <input type="checkbox" id="bOn" checked style="width:auto;accent-color:var(--accent)">
+    <span>${n} texte(s) sur fond uni ou simple, nettoyés sans IA de génération</span></label>`;
+  $('#zcards').prepend(card);
+  const im=new Image(); im.onload=()=>bctx.drawImage(im,box.x,box.y); im.src=`/api/job/${st.job.id}/bulles.png`;
+  card.querySelector('#bOn').onchange=e=>{ st.choices.bulles=e.target.checked?1:0; bub.style.visibility=e.target.checked?'':'hidden'; updateApply() };
+  if(st.choices.bulles===undefined) st.choices.bulles=1;
+  card.querySelector('#bOn').checked=!!st.choices.bulles; bub.style.visibility=st.choices.bulles?'':'hidden'; updateApply();
+}
+function updateApply(){
+  const n=Object.entries(st.choices).filter(([k,v])=>k!=='bulles'&&v).length, b=st.choices.bulles?1:0;
+  const parts=[]; if(n) parts.push(`${n} zone${n>1?'s':''}`); if(b) parts.push('bulles');
+  const running=st.job && st.job.state==='en cours';
+  $('#apply').textContent = running ? 'Appliquer (à la fin de la génération)' : parts.length ? `Appliquer au PSD (${parts.join(' + ')})` : 'Rien à appliquer';
+  $('#apply').disabled = running || !parts.length;
+}
+function addZone(z, zi){
+  if(!st.zones.length && st.showMask) toggleMask();  // cache le masque pour voir le resultat
+  st.zones.push(z); $('#app').classList.add('has-results'); $('#cmp').disabled=false;
+  const card=document.createElement('div'); card.className='zcard'; card.id='zc'+zi;
+  card.innerHTML=`<header><b>Zone ${zi+1}</b><button>Voir sur la page</button></header><div class="thumbs"></div>`;
+  card.querySelector('button').onclick=()=>scrollToZone(zi);
+  const th=card.querySelector('.thumbs');
+  [0,...z.seeds].forEach(s=>{
+    const t=document.createElement('div'); t.className='thumb'; t.dataset.seed=s;
+    const src=`/api/job/${st.job.id}/${zi}/${s}.jpg`;
+    t.innerHTML=`<img src="${src}" loading="lazy"><em>${s?'Version '+s:'Original'}</em>`;
+    t.onclick=()=>choose(zi,s); t.ondblclick=()=>{ const b=$('#big'); b.querySelector('img').src=src; b.style.display='flex' };
+    th.appendChild(t);
+  });
+  $('#zcards').appendChild(card); drawZones(); choose(zi, st.choices[zi]!==undefined ? st.choices[zi] : z.seeds[0]);
+  setTimeout(()=>{ if(window.innerWidth<1400) fit() }, 50);
+}
+$('#big').onclick=()=>$('#big').style.display='none';
+function choose(zi, s){
+  st.choices[zi]=s;
+  document.querySelectorAll(`#zc${zi} .thumb`).forEach(t=>t.classList.toggle('sel', +t.dataset.seed===s));
+  const z=st.zones[zi]; pctx.clearRect(z.x,z.y,z.side,z.side);
+  if(s){ const im=new Image(); im.onload=()=>{ if(st.choices[zi]===s) pctx.drawImage(im,z.x,z.y,z.side,z.side) }; im.src=`/api/job/${st.job.id}/${zi}/${s}.jpg` }
+  updateApply();
+}
+function drawZones(){
+  const L=$('#zonesLayer'); L.innerHTML='';
+  st.zones.forEach((z,i)=>{ const d=document.createElement('div'); d.className='zone';
+    Object.assign(d.style,{left:z.x*st.zoom+'px',top:z.y*st.zoom+'px',width:z.side*st.zoom+'px',height:z.side*st.zoom+'px'});
+    d.innerHTML=`<span>${i+1}</span>`; L.appendChild(d) });
+}
+function scrollToZone(i){ const z=st.zones[i], s=$('#stage'); s.scrollTo({top:z.y*st.zoom-40, behavior:'smooth'}) }
+function toggleBefore(){ if($('#cmp').disabled) return; st.before=!st.before; prev.style.display=bub.style.display=st.before?'none':''; $('#cmp').classList.toggle('on',st.before) }
+$('#cmp').onclick=toggleBefore;
+
+async function askWrite(path){  // permission de reecrire le fichier d'origine (a demander pendant le clic)
+  const fe=st.files.find(x=>x.path===path);
+  if(!(fe&&fe.handle)) return false;
+  try{ return (await fe.handle.queryPermission({mode:'readwrite'}))==='granted' || (await fe.handle.requestPermission({mode:'readwrite'}))==='granted' }catch(e){ return false }
+}
+async function applyPage(path, canWrite, inBatch){
+  const pg=page(path), fe=st.files.find(x=>x.path===path);
+  // choix par defaut (version 1 partout, bulles incluses) completes par ceux faits a la main
+  const j=await api('/api/job/'+pg.job.id), choices={};
+  j.zones.forEach((z,i)=>choices[i]=z.seeds[0]); if(j.nbulles) choices.bulles=1;
+  Object.assign(choices, pg.choices);
+  const dest=$('#outDir').value.trim();
+  const r=await api('/api/apply',{job:pg.job.id, choices, dest});
+  let where='dans le PSD';
+  if(r.copie) where='dans '+dest;
+  else if(fe&&fe.drop){
+    let ok=false;
+    if(canWrite){ try{
+      const blob=await (await fetch('/api/download?path='+encodeURIComponent(path))).blob();
+      const w=await fe.handle.createWritable(); await w.write(blob); await w.close(); ok=true; where='dans le fichier d\'origine';
+    }catch(e){} }
+    if(!ok && !inBatch){ downloadDoc(path); where='(PSD téléchargé)' }
+    if(!ok && inBatch) where='(à récupérer avec « Tout télécharger »)';
+  }
+  pg.job=null; pg.choices={}; pg.strokes=[]; pg.initMask=null; setBadge(path,'enregistré','ok');
+  if(st.doc&&st.doc.path===path){ st.strokes=pg.strokes; st.initMask=null }
+  return {r, where};
+}
+$('#apply').onclick=async()=>{
+  $('#apply').disabled=true; const path=st.doc.path;
+  const canWrite=await askWrite(path);
+  status('Écriture du PSD…');
+  try{
+    page(path).choices=st.choices;
+    const {r, where}=await applyPage(path, canWrite);
+    toast(`Enregistré ${where} : ${r.zones} zone(s)${r.bulles?` + ${r.bulles} bulle(s)`:''}`);
+    st.job=null; await openDoc(path); status('PSD enregistré. Tu peux nettoyer d\'autres textes.');
+  }catch(e){ status(e.message,true); $('#apply').disabled=false }
+};
+
+// ---------- tout le chapitre ----------
+function batchStatus(t,pct){ status(t); if(pct!=null) $('#bar').style.width=pct+'%' }
+async function runBatch(fn){
+  if(st.batch) return; st.batch=true; renderFiles(); savePage();
+  try{ await fn() }catch(e){ status(e.message,true) }
+  finally{ st.batch=false; renderFiles(); $('#bar').style.width='0' }
+}
+$('#bDetect').onclick=()=>runBatch(async()=>{
+  const files=st.files.map(x=>x.path); let n=0;
+  for(const [i,p] of files.entries()){
+    batchStatus(`Détection ${i+1}/${files.length} : ${p.split(/[\\/]/).pop()}`, 100*i/files.length);
+    setBadge(p,'détection…','run');
+    const r=await detectPage(p); n+=r.zones+r.tags; setBadge(p, r.mask?'masque':'rien', '');
+  }
+  batchStatus(`Détection terminée : ${n} bloc(s) sur ${files.length} page(s). Clique une page pour vérifier son masque.`,100);
+});
+$('#bClean').onclick=()=>runBatch(async()=>{
+  const files=st.files.map(x=>x.path), t0=Date.now(); let done=0;
+  for(const [i,p] of files.entries()){
+    const pg=page(p); const label=`Page ${i+1}/${files.length} (${p.split(/[\\/]/).pop()})`;
+    if(pg.job&&pg.job.state==='fini') continue;           // deja generee
+    if(st.doc&&st.doc.path===p) savePage();
+    let m=maskOf(p);
+    if(!m){ batchStatus(`${label} : détection…`, 100*i/files.length); setBadge(p,'détection…','run'); await detectPage(p); m=maskOf(p) }
+    if(!m){ setBadge(p,'rien',''); continue }
+    batchStatus(`${label} : génération…`, 100*i/files.length);
+    const job=await startJob(p, m);
+    const j=await waitJob(job, info=>{
+      const pct=100*(i+Math.min(1,info.done/Math.max(1,info.total)))/files.length;
+      const el=(Date.now()-t0)/1000, eta=pct>2?el*(100-pct)/pct:null;
+      batchStatus(`${label} : ${info.message}${eta!=null?` · total ${Math.round(pct)} % · reste ≈ ${fmt(eta)}`:''}`, pct);
+    });
+    if(j.state==='fini') done++;
+  }
+  batchStatus(`Terminé en ${fmt((Date.now()-t0)/1000)} : ${done} page(s) prête(s). Vérifie les versions page par page, puis « Appliquer à toutes les pages ».`,100);
+});
+$('#bApply').onclick=async()=>{
+  const ready=st.files.map(x=>x.path).filter(p=>st.pages[p]&&st.pages[p].job&&st.pages[p].job.state==='fini');
+  if(!ready.length) return;
+  if(st.doc&&ready.includes(st.doc.path)) page(st.doc.path).choices=st.choices;
+  const perms={}; if(!$('#outDir').value.trim()) for(const p of ready) perms[p]=await askWrite(p);   // pendant le clic
+  runBatch(async()=>{
+    let n=0, where='';
+    for(const [i,p] of ready.entries()){
+      batchStatus(`Enregistrement ${i+1}/${ready.length} : ${p.split(/[\\/]/).pop()}`, 100*i/ready.length);
+      where=(await applyPage(p, perms[p], true)).where; n++;
+    }
+    toast(`${n} page(s) enregistrée(s) ${where}`);
+    if(st.doc){ st.job=null; await openDoc(st.doc.path) }
+    batchStatus(`${n} page(s) enregistrée(s).`,100);
+  });
+};
+
+$('#bZip').onclick=()=>{
+  const ps=savedPaths(); if(!ps.length) return;
+  const a=document.createElement('a'); a.href='/api/zip?paths='+encodeURIComponent(JSON.stringify(ps)); a.download='pages_nettoyees.zip';
+  document.body.appendChild(a); a.click(); a.remove(); status(`Préparation du zip de ${ps.length} page(s)… le téléchargement va démarrer.`);
+};
+api('/api/ignore').then(r=>$('#ignore').value=r.text).catch(()=>{});
+$('#ignoreSave').onclick=async()=>{ try{ const r=await api('/api/ignore',{text:$('#ignore').value}); toast(`Liste enregistrée (${r.n} texte(s)) — relance la détection`) }catch(e){ status(e.message,true) } };
+$('#outDir').value=store.get('outDir')||''; $('#outDir').onchange=e=>store.set('outDir',e.target.value.trim());
+
+// ---------- clavier ----------
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('input,textarea')) return;
+  if(e.key==='b'||e.key==='B') setTool('brush');
+  else if(e.key==='e'||e.key==='E') setTool('erase');
+  else if(e.key==='[') setSize(st.size/1.2);
+  else if(e.key===']') setSize(st.size*1.2);
+  else if(e.key==='m'||e.key==='M') toggleMask();
+  else if(e.key==='a'||e.key==='A') toggleBefore();
+  else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){ e.preventDefault(); $('#undo').click() }
+  else if(e.key==='Escape') $('#big').style.display='none';
+});
+
+// ---------- demarrage ----------
+$('#ls').onclick=listDir; $('#dir').onkeydown=e=>{ if(e.key==='Enter') listDir() };
+const q=store.get('q'); if(q){ const r=document.querySelector(`input[name=q][value=${q}]`); if(r) r.checked=true }
+api('/api/info').then(i=>$('#gpu').textContent=i.gpu||'GPU non détecté').catch(()=>{});
+const d=store.get('dir'); if(d){ $('#dir').value=d; listDir() }
+</script>
+</body>
+</html>

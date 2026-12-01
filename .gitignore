@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+fichiers/
+models/*.onnx
+bench/data/
+bench/runs/
+perf/
+.pytest_cache/

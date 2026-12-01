@@ -159,13 +159,39 @@ class DetectReq(BaseModel):
     tags: bool = True
 
 
+DETECT_LOCK = threading.Lock()   # une seule detection a la fois (CPU : reseau + OCR)
+DETECT_CACHE = OrderedDict()     # cle -> resultat ; une page deja detectee n'est pas redetectee
+DETECT_CACHE_MAX = 64
+
+
+def _cle_detection(r):
+    """Tout ce qui influence le resultat : fichier (et sa date), options, liste 'ne pas effacer', tags."""
+    import hashlib
+    h = hashlib.sha1(M.read_ignore().encode("utf-8"))
+    if os.path.isdir(M.TAGS_DIR):
+        for f in sorted(os.listdir(M.TAGS_DIR)):
+            st = os.stat(os.path.join(M.TAGS_DIR, f)); h.update(f"{f}{st.st_size}{st.st_mtime}".encode())
+    return (os.path.abspath(r.path), os.path.getmtime(r.path), r.texte, r.sfx, r.tags, h.hexdigest())
+
+
 @app.post("/api/detect")
 def detect(r: DetectReq):
-    p = profil.Profil("detection", r.path, sfx=r.sfx, tags=r.tags, texte=r.texte); profil.activer(p)
-    try:
-        return _detect(r, p)
-    finally:
-        profil.desactiver(); p.fin()
+    if not os.path.isfile(r.path):
+        raise HTTPException(404, "Fichier introuvable")
+    cle = _cle_detection(r)
+    with DETECT_LOCK:  # si la meme page est deja en cours de detection, on attend son resultat ici
+        if cle in DETECT_CACHE:
+            DETECT_CACHE.move_to_end(cle)
+            return DETECT_CACHE[cle] | {"cache": True}
+        p = profil.Profil("detection", r.path, sfx=r.sfx, tags=r.tags, texte=r.texte); profil.activer(p)
+        try:
+            res = _detect(r, p)
+        finally:
+            profil.desactiver(); p.fin()
+        DETECT_CACHE[cle] = res
+        while len(DETECT_CACHE) > DETECT_CACHE_MAX:
+            DETECT_CACHE.popitem(last=False)
+        return res
 
 
 def _detect(r, p):

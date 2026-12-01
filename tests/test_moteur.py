@@ -284,3 +284,30 @@ def test_cache_limite(client, tmp_path, monkeypatch):
     assert list(app.CACHE) == ps[1:]                              # la plus ancienne est sortie du cache
     assert client.post("/api/open", json={"path": ps[0]}).json()["w"] == 300   # relue sans probleme
     assert list(app.CACHE) == [ps[2], ps[0]]
+
+
+# ---------------- optimisation 2 : detection anticipee ----------------
+def test_detection_cache_et_invalidation(client, tmp_path):
+    import app, time
+    app.DETECT_CACHE.clear()
+    p = make_psd(str(tmp_path / "d.psd"))
+    r1 = client.post("/api/detect", json={"path": p}).json()
+    r2 = client.post("/api/detect", json={"path": p}).json()
+    assert not r1.get("cache") and r2.get("cache") and r1["mask"] == r2["mask"]
+    r3 = client.post("/api/detect", json={"path": p, "sfx": True}).json()        # autres options : recalcul
+    assert not r3.get("cache")
+    t = os.path.getmtime(p) + 5; os.utime(p, (t, t))                              # fichier modifie : recalcul
+    assert not client.post("/api/detect", json={"path": p}).json().get("cache")
+    assert client.post("/api/detect", json={"path": str(tmp_path / "absent.psd")}).status_code == 404
+
+
+def test_detection_simultanee_une_seule_fois(client, tmp_path):
+    import app, threading
+    app.DETECT_CACHE.clear()
+    p = make_psd(str(tmp_path / "s.psd"))
+    avant = sum(1 for h in profil.HISTORIQUE if h["type"] == "detection" and h["page"] == "s.psd")
+    res = []
+    th = [threading.Thread(target=lambda: res.append(client.post("/api/detect", json={"path": p}).json())) for _ in range(3)]
+    [t.start() for t in th]; [t.join() for t in th]
+    apres = sum(1 for h in profil.HISTORIQUE if h["type"] == "detection" and h["page"] == "s.psd")
+    assert apres - avant == 1 and len({r["mask"] for r in res}) == 1

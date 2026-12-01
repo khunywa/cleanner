@@ -12,6 +12,8 @@ from PIL import Image
 from scipy import ndimage
 from psd_tools import PSDImage
 from psd_tools.api.layers import PixelLayer
+import profil
+from profil import etape
 
 MASK_NAMES = {"masque", "mask"}
 OUT_LAYER = "Clean texte"
@@ -41,10 +43,12 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40):
     faux positifs sur les personnages (aucun bloc) sont ainsi ignores, sauf si sfx=True."""
     global _det
     if _det is None:
-        import onnxruntime as ort
-        _det = ort.InferenceSession(DETECTOR, providers=["CPUExecutionProvider"])
+        with etape("chargement_modeles"):
+            import onnxruntime as ort
+            _det = ort.InferenceSession(DETECTOR, providers=["CPUExecutionProvider"])
     H, W = base.shape[:2]
     seg = np.zeros((H, W), np.float32)
+    _td = __import__("time").perf_counter()
     boxes, scores = [], []
     starts = lambda n: sorted(set(list(range(0, max(1, n - 1024), 768)) + [max(0, n - 1024)]))
     for y in starts(H):
@@ -56,27 +60,42 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40):
             for b in blk[0][blk[0][:, 4] > 0.2]:
                 boxes.append([float(b[0] - b[2] / 2 + x), float(b[1] - b[3] / 2 + y), float(b[2]), float(b[3])])
                 scores.append(float(b[4]))
+    profil.courant().ajoute("detection", __import__("time").perf_counter() - _td)
     keep = np.zeros((H, W), np.uint8); lines = np.zeros((H, W), np.uint8); drop = np.zeros((H, W), np.uint8)
     ign = ignore_list()
     if boxes:
         for i in np.array(cv2.dnn.NMSBoxes(boxes, scores, 0.2, 0.4)).flatten():
             bx, by, bw, bh = boxes[i]
+            profil.compte("blocs_detectes")
             # bloc sur = texte ; bloc incertain = SFX coreen OU titre stylise (SOUND SWORD!, IRON CROW!...)
             # -> on lit le bloc avec un OCR : on le garde s'il contient un vrai mot en alphabet latin
             ok = scores[i] >= 0.6 or (sfx and scores[i] >= 0.3)
-            if ok and not block_ok(base, bx, by, bw, bh, ign):
+            if ok:
+                with etape("ocr"):
+                    ok_bloc = block_ok(base, bx, by, bw, bh, ign)
+            if ok and not ok_bloc:
+                profil.compte("blocs_ignores")
                 ok = False  # bloc sur mais coreen (credits, titre) ou dans la liste "ne pas effacer"
                 drop[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)] = 1
             elif not ok and scores[i] >= 0.2:
-                qs = is_latin(base, bx, by, bw, bh, ign)
-                for q in qs:  # la ligne lue par l'OCR couvre aussi les lettres que le detecteur rate
-                    _title_shape(base, seg, q, lines)
+                with etape("ocr"):
+                    qs = is_latin(base, bx, by, bw, bh, ign)
+                profil.compte("blocs_gardes" if qs else "blocs_ignores")
+                with etape("masques"):
+                    for q in qs:  # la ligne lue par l'OCR couvre aussi les lettres que le detecteur rate
+                        _title_shape(base, seg, q, lines)
                 # bloc incertain : seules les lignes lues comptent, pas tout le cadre du bloc
                 # (sinon un visage ou un titre coreen voisin peut etre pris avec)
                 continue
             if ok:
+                profil.compte("blocs_gardes")
                 x0, y0 = max(int(bx) - 8, 0), max(int(by) - 8, 0)
                 keep[y0:int(by + bh) + 8, x0:int(bx + bw) + 8] = 1
+    with etape("masques"):
+        return _masque_final(base, seg, keep, lines, drop, seuil, aire_min)
+
+
+def _masque_final(base, seg, keep, lines, drop, seuil, aire_min):
     # garde chaque forme de lettre entiere des qu'elle touche un bloc retenu (sinon la 1re lettre
     # d'un titre stylise peut etre coupee au bord du cadre)
     raw = (seg > seuil).astype(np.uint8)
@@ -228,8 +247,9 @@ def keep_line(txt, ign):
 def _get_ocr():
     global _ocr
     if _ocr is None:
-        from rapidocr_onnxruntime import RapidOCR
-        _ocr = RapidOCR()
+        with etape("chargement_modeles"):
+            from rapidocr_onnxruntime import RapidOCR
+            _ocr = RapidOCR()
     return _ocr
 
 
@@ -271,6 +291,11 @@ def is_latin(base, bx, by, bw, bh, ign=()):
 def detect_tags(base, seuil=0.6):
     """Cherche les tags/filigranes de sites (images modeles dans models/tags/*.png) et renvoie
     (masque uint8, nombre trouve). Ajoute un PNG dans ce dossier pour reconnaitre un autre tag."""
+    with etape("tags"):
+        return _detect_tags(base, seuil)
+
+
+def _detect_tags(base, seuil):
     H, W = base.shape[:2]
     m = np.zeros((H, W), np.uint8); n = 0
     if not os.path.isdir(TAGS_DIR):
@@ -300,6 +325,7 @@ def detect_tags(base, seuil=0.6):
 def split_bubbles(base, mask):
     """Separe le masque en texte dans une bulle unie (rempli directement de sa couleur)
     et texte sur le dessin (a regenerer par l'IA). Renvoie (masque_dessin, patch_bulles ou None)."""
+    _tc = __import__("time").perf_counter()
     H, W = mask.shape
     lab, n = ndimage.label(cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))))
     art = mask.copy()
@@ -345,12 +371,17 @@ def split_bubbles(base, mask):
             ext = cv2.dilate(ext, np.ones((5, 5), np.uint8))
             simple[Y0:Y1, X0:X1] = np.maximum(simple[Y0:Y1, X0:X1], ext * 255)
             art[y0:y1, x0:x1][own] = 0
-    for z in zones(simple) if simple.any() else []:
+    profil.compte("bulles_unies", nb)
+    zs_simple = zones(simple) if simple.any() else []
+    profil.courant().ajoute("classification", __import__("time").perf_counter() - _tc)
+    for z in zs_simple:
         x0, y0, s = z[0], z[1], z[2]
         _, _, alpha, pre = prepare_zone(base, z)
-        R, oa = fill[y0:y0 + s, x0:x0 + s], A[y0:y0 + s, x0:x0 + s]
-        R[:] = np.where((alpha > oa)[..., None], pre, R); oa[:] = np.maximum(oa, alpha)
+        with etape("fusion"):
+            R, oa = fill[y0:y0 + s, x0:x0 + s], A[y0:y0 + s, x0:x0 + s]
+            R[:] = np.where((alpha > oa)[..., None], pre, R); oa[:] = np.maximum(oa, alpha)
         nb += 1
+        profil.compte("zones_lama_seul")
     if not nb:
         return art, None
     ys, xs = np.nonzero(A)
@@ -361,22 +392,24 @@ def split_bubbles(base, mask):
 def pipe():
     global _pipe
     if _pipe is None:
-        from diffusers import StableDiffusionXLInpaintPipeline, DPMSolverMultistepScheduler
-        _pipe = StableDiffusionXLInpaintPipeline.from_pretrained(
-            "diffusers/stable-diffusion-xl-1.0-inpainting-0.1",
-            torch_dtype=torch.float16, variant="fp16").to("cuda")
-        _pipe.scheduler = DPMSolverMultistepScheduler.from_config(
-            _pipe.scheduler.config, use_karras_sigmas=True, algorithm_type="dpmsolver++")
-        _pipe.vae.config.force_upcast = False
-        _pipe.set_progress_bar_config(disable=True)
+        with etape("chargement_modeles", sync=True):
+            from diffusers import StableDiffusionXLInpaintPipeline, DPMSolverMultistepScheduler
+            _pipe = StableDiffusionXLInpaintPipeline.from_pretrained(
+                "diffusers/stable-diffusion-xl-1.0-inpainting-0.1",
+                torch_dtype=torch.float16, variant="fp16").to("cuda")
+            _pipe.scheduler = DPMSolverMultistepScheduler.from_config(
+                _pipe.scheduler.config, use_karras_sigmas=True, algorithm_type="dpmsolver++")
+            _pipe.vae.config.force_upcast = False
+            _pipe.set_progress_bar_config(disable=True)
     return _pipe
 
 
 def lama():
     global _lama
     if _lama is None:
-        from simple_lama_inpainting import SimpleLama
-        _lama = SimpleLama(device=torch.device("cpu"))  # LaMa bloque sur ROCm, rapide sur CPU
+        with etape("chargement_modeles"):
+            from simple_lama_inpainting import SimpleLama
+            _lama = SimpleLama(device=torch.device("cpu"))  # LaMa bloque sur ROCm, rapide sur CPU
     return _lama
 
 
@@ -385,8 +418,15 @@ def is_mask(layer):
 
 
 def _paste_alpha(dst, layer, W, H):
-    a = np.array(layer.topil().convert("RGBA"))
-    l, t = layer.left, layer.top
+    # composite() et non topil() : topil() perd la transparence des calques ecrits par psd-tools
+    # (zones vides relues opaques et noires). layer_filter : lit aussi un calque masque.
+    l, t, r, b = layer.bbox
+    if r <= l or b <= t:
+        return None
+    im = layer.composite(viewport=(l, t, r, b), layer_filter=lambda x: True, apply_icc=False)
+    if im is None:
+        return None
+    a = np.array(im.convert("RGBA"))
     ys, xs = slice(max(t, 0), min(t + a.shape[0], H)), slice(max(l, 0), min(l + a.shape[1], W))
     if ys.start >= ys.stop or xs.start >= xs.stop:
         return None
@@ -396,6 +436,11 @@ def _paste_alpha(dst, layer, W, H):
 def load(path):
     """Renvoie (image de base RGB, masque du calque 'masque' ou None).
     L'image de base contient tout ce qui est visible, y compris un 'Clean texte' existant."""
+    with etape("lecture_psd"):
+        return _load(path)
+
+
+def _load(path):
     psd = PSDImage.open(path)
     W, H = psd.size
     mask = None
@@ -432,40 +477,72 @@ def zones(mask):
 _lama_lock = threading.Lock()
 
 
-def prepare_zone(base, zone):
+def prepare_zone(base, zone, zi=None):
     """Partie processeur (LaMa) : pre-remplit la zone. Peut tourner pendant que le GPU travaille
     sur la zone precedente."""
     x0, y0, side, cm = zone
-    crop = base[y0:y0 + side, x0:x0 + side]
-    cm = cv2.dilate(cm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
-    alpha = cv2.GaussianBlur(cv2.dilate(cm, np.ones((7, 7), np.uint8)).astype(np.float32) / 255, (0, 0), 3)
+    with etape("crops", zone=zi):
+        crop = base[y0:y0 + side, x0:x0 + side]
+        cm = cv2.dilate(cm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+        alpha = cv2.GaussianBlur(cv2.dilate(cm, np.ones((7, 7), np.uint8)).astype(np.float32) / 255, (0, 0), 3)
     with _lama_lock:
-        pre = np.array(lama()(Image.fromarray(crop), Image.fromarray(cm)))[:side, :side]
+        l = lama()
+        with etape("lama", zone=zi):
+            pre = np.array(l(Image.fromarray(crop), Image.fromarray(cm)))[:side, :side]
     return crop, cm, alpha, pre
 
 
-def generate_zone(base, zone, seeds, qualite, prompt, on_step=None, prep=None):
+def _sdxl(zi, on_step, **kw):
+    """Un appel SDXL, decoupe en preparation / debruitage / VAE decode grace aux rappels de fin
+    d'etape (synchronises avec le GPU uniquement quand un profil mesure)."""
+    p = profil.courant()
+    ts = []
+
+    def cb(pp, i, t, kws):
+        profil.sync(); ts.append(__import__("time").perf_counter())
+        if on_step:
+            on_step()
+        return kws
+    t0 = __import__("time").perf_counter()
+    out = pipe()(callback_on_step_end=cb, **kw).images[0]
+    t1 = __import__("time").perf_counter()
+    if ts:
+        pas = (ts[-1] - ts[0]) / (len(ts) - 1) if len(ts) > 1 else 0.0
+        p.ajoute("sdxl_preparation", max(0.0, ts[0] - t0 - pas), zi)
+        p.ajoute("sdxl", ts[-1] - ts[0] + pas, zi)
+        p.ajoute("vae_decode", t1 - ts[-1], zi)
+    else:
+        p.ajoute("sdxl", t1 - t0, zi)
+    return out, t1 - t0
+
+
+def generate_zone(base, zone, seeds, qualite, prompt, on_step=None, prep=None, zi=None):
     """Genere une variante par graine. Renvoie (original, alpha, {graine: (rgb_ia, apercu)})."""
     side = zone[2]
     q = QUALITES[qualite]
-    crop, cm, alpha, pre = prep or prepare_zone(base, zone)
-    bi = Image.fromarray(pre).resize((1024, 1024), Image.LANCZOS)
-    mi = Image.fromarray(cm).resize((1024, 1024))
-    cb = (lambda p, i, t, kw: (on_step(), kw)[1]) if on_step else None
+    crop, cm, alpha, pre = prep or prepare_zone(base, zone, zi)
+    with etape("crops", zone=zi):
+        bi = Image.fromarray(pre).resize((1024, 1024), Image.LANCZOS)
+        mi = Image.fromarray(cm).resize((1024, 1024))
     prompt = prompt.strip() or DEFAULT_PROMPT
+    pipe()
+    profil.compte("zones_sdxl")
     res = {}
     for s in seeds:
         g = torch.Generator("cuda").manual_seed(int(s))
-        out = pipe()(prompt=prompt, negative_prompt=NEG, image=bi, mask_image=mi, strength=0.99,
-                     num_inference_steps=q["steps"], guidance_scale=q["guidance"], generator=g,
-                     callback_on_step_end=cb).images[0]
+        out, dv = _sdxl(zi, on_step, prompt=prompt, negative_prompt=NEG, image=bi, mask_image=mi, strength=0.99,
+                        num_inference_steps=q["steps"], guidance_scale=q["guidance"], generator=g)
         if q["finition"]:  # 2e passe legere : affine les details et les raccords
-            out = pipe()(prompt=prompt, negative_prompt=NEG, image=out, mask_image=mi, strength=0.35,
-                         num_inference_steps=q["steps"], guidance_scale=q["guidance"], generator=g,
-                         callback_on_step_end=cb).images[0]
-        sd = np.array(out.resize((side, side), Image.LANCZOS)).astype(np.float32)
-        preview = (sd * alpha[..., None] + crop * (1 - alpha[..., None])).astype(np.uint8)
+            out, d2 = _sdxl(zi, on_step, prompt=prompt, negative_prompt=NEG, image=out, mask_image=mi, strength=0.35,
+                            num_inference_steps=q["steps"], guidance_scale=q["guidance"], generator=g)
+            dv += d2
+        profil.courant().variantes.append(dv)
+        profil.compte("variantes_sdxl")
+        with etape("fusion", zone=zi):
+            sd = np.array(out.resize((side, side), Image.LANCZOS)).astype(np.float32)
+            preview = (sd * alpha[..., None] + crop * (1 - alpha[..., None])).astype(np.uint8)
         res[s] = (sd, preview)
+        profil.courant().memoire()
     return crop, alpha, res
 
 
@@ -486,6 +563,11 @@ def backup(path):
 def apply_patches(path, patches):
     """patches : [(x0, y0, rgb_ia (cote x cote x 3), alpha (cote x cote, 0..1))].
     Fusionne dans le calque 'Clean texte' (cree s'il n'existe pas). Sauvegarde l'original dans backup/."""
+    with etape("ecriture_psd"):
+        return _apply_patches(path, patches)
+
+
+def _apply_patches(path, patches):
     backup(path)
     psd = PSDImage.open(path)
     W, H = psd.size

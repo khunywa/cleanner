@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 import uvicorn
 import moteur as M
+import profil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "fichiers")  # copies de travail des PSD glisses dans la page
@@ -27,7 +28,14 @@ def get_doc(path):
     mt = os.path.getmtime(path)
     d = CACHE.get(path)
     if not d or d["mtime"] != mt:
-        base, mask = M.load(path)
+        p = None
+        if profil.courant() is profil._RIEN:  # ouverture seule : profil dedie
+            p = profil.Profil("ouverture", path); profil.activer(p)
+        try:
+            base, mask = M.load(path)
+        finally:
+            if p:
+                profil.desactiver(); p.fin()
         d = CACHE[path] = dict(base=base, mask=mask, mtime=mt)
     return d
 
@@ -35,6 +43,13 @@ def get_doc(path):
 @app.get("/")
 def index():
     return FileResponse(os.path.join(HERE, "static", "index.html"))
+
+
+@app.get("/api/perf")
+def perf():
+    with profil._hist_lock:
+        h = list(profil.HISTORIQUE)
+    return {"etapes": profil.ETAPES, "historique": h}
 
 
 @app.get("/api/info")
@@ -119,6 +134,14 @@ class DetectReq(BaseModel):
 
 @app.post("/api/detect")
 def detect(r: DetectReq):
+    p = profil.Profil("detection", r.path, sfx=r.sfx, tags=r.tags, texte=r.texte); profil.activer(p)
+    try:
+        return _detect(r, p)
+    finally:
+        profil.desactiver(); p.fin()
+
+
+def _detect(r, p):
     base = get_doc(r.path)["base"]
     H, W = base.shape[:2]
     m = np.zeros((H, W), np.uint8); n = nt = 0
@@ -134,6 +157,7 @@ def detect(r: DetectReq):
         m = np.maximum(m, tg)
     else:
         nt = 0
+    p.compte("zones_detectees", int(n)); p.compte("tags", int(nt))
     return {"mask": mask_png(m) if m.any() else None, "zones": int(n), "tags": int(nt), "w": W, "h": H}
 
 
@@ -151,6 +175,7 @@ class GenReq(BaseModel):
 
 def run_job(jid, path, mask, qualite, prompt):
     j = JOBS[jid]
+    p = profil.Profil("generation", path, qualite=qualite); profil.activer(p)
     try:
         with M.GPU_LOCK:
             base = get_doc(path)["base"]
@@ -177,17 +202,21 @@ def run_job(jid, path, mask, qualite, prompt):
             # le processeur prepare (LaMa) les zones suivantes pendant que le GPU genere la zone en cours
             from concurrent.futures import ThreadPoolExecutor
             cpu = ThreadPoolExecutor(1)
-            preps = [cpu.submit(M.prepare_zone, base, z) for z in zs]
+            preps = [cpu.submit(profil.lance(M.prepare_zone, p), base, z, zi) for zi, z in enumerate(zs)]
             for zi, z in enumerate(zs):
                 j["message"] = f"Zone {zi + 1}/{len(zs)}"
+                with profil.etape("attente_cpu", zone=zi):
+                    prep = preps[zi].result()
                 crop, alpha, res = M.generate_zone(base, z, seeds, qualite, prompt, on_step=tick,
-                                                   prep=preps[zi].result())
+                                                   prep=prep, zi=zi)
                 j["data"].append(dict(x=z[0], y=z[1], side=z[2], crop=crop, alpha=alpha, res=res))
                 j["zones"].append(dict(x=z[0], y=z[1], side=z[2], seeds=seeds))
             cpu.shutdown(wait=False)
             j["state"] = "fini"; j["message"] = f"Terminé en {time.time() - t0:.0f} s"
     except Exception as e:
         j["state"] = "erreur"; j["message"] = str(e)
+    finally:
+        profil.desactiver(); j["perf"] = p.fin().resume()
 
 
 @app.post("/api/generate")
@@ -214,6 +243,8 @@ def job(jid: str):
     if not j:
         raise HTTPException(404)
     out = {k: j[k] for k in ("state", "message", "done", "total", "eta", "zones", "nbulles")}
+    if j.get("perf"):
+        out["perf"] = j["perf"]
     b = j["bulles"]
     if b:
         out["bulles_box"] = dict(x=b["x"], y=b["y"], w=b["alpha"].shape[1], h=b["alpha"].shape[0])
@@ -276,8 +307,12 @@ def apply(r: ApplyReq):
     dest = r.dest.strip().strip('"')
     if dest and not os.path.isdir(dest):
         raise HTTPException(400, f"Dossier de sortie introuvable : {dest}")
-    with FILE_LOCK:  # l'ecriture n'a pas besoin du GPU : elle n'attend plus une generation en cours
-        M.apply_patches(j["path"], patches)
+    p = profil.Profil("ecriture", j["path"]); profil.activer(p)
+    try:
+        with FILE_LOCK:  # l'ecriture n'a pas besoin du GPU : elle n'attend plus une generation en cours
+            M.apply_patches(j["path"], patches)
+    finally:
+        profil.desactiver(); p.fin()
     CACHE.pop(j["path"], None)
     copied = None
     if dest:

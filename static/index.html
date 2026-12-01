@@ -89,6 +89,19 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 .thumb.sel em{background:var(--accent)}
 .applybar{position:sticky;bottom:0;margin-top:auto;padding:12px 16px;background:var(--panel);border-top:1px solid var(--line)}
 .applybar button{width:100%;padding:10px}
+.perf{position:fixed;top:0;right:0;bottom:0;width:min(460px,100vw);background:var(--panel);border-left:1px solid var(--line);z-index:25;display:none;flex-direction:column;box-shadow:-10px 0 40px #0008}
+.perf.on{display:flex}
+.perf header{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.perf header b{flex:1}
+.perf .list{overflow:auto;padding:8px 12px 20px}
+.pcard{border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:8px;background:var(--panel2)}
+.pcard .t{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+.pcard .t span{color:var(--muted)}
+.pbar{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:8px 0;background:var(--bg)}
+.prow{display:grid;grid-template-columns:1fr 70px 50px;gap:6px;font-size:12px;padding:1px 0}
+.prow span:nth-child(n+2){text-align:right;color:var(--muted)}
+.prow i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+.pmeta{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.5}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ok);color:#06120c;font-weight:600;padding:10px 16px;border-radius:8px;display:none;z-index:20}
 .big{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;z-index:30;cursor:zoom-out}
 .big img{max-width:92vw;max-height:92vh;image-rendering:auto}
@@ -164,6 +177,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
     <div class="bar">
       <span class="name" id="docname">Aucun fichier ouvert</span><span class="sp"></span>
       <button id="dl" title="Télécharger le PSD" disabled>⬇ PSD</button>
+      <button id="perfBtn" title="Mesures de performance">⏱ Perf</button>
       <button id="cmp" title="A" disabled>Avant / Après</button>
       <button id="zOut">−</button><button id="zFit">Ajuster</button><button id="zIn">+</button>
     </div>
@@ -191,6 +205,8 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 <div class="dropall" id="dropAll">Lâche les PSD pour les ouvrir</div>
 <div class="toast" id="toast"></div>
 <div class="big" id="big"><img alt=""></div>
+<div class="perf" id="perf"><header><b>⏱ Performances</b><button id="perfClose">Fermer</button></header>
+  <div class="list" id="perfList"><div class="hint">Aucune mesure pour l'instant : ouvre, détecte ou génère une page.</div></div></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -570,6 +586,34 @@ $('#bZip').onclick=()=>{
 api('/api/ignore').then(r=>$('#ignore').value=r.text).catch(()=>{});
 $('#ignoreSave').onclick=async()=>{ try{ const r=await api('/api/ignore',{text:$('#ignore').value}); toast(`Liste enregistrée (${r.n} texte(s)) — relance la détection`) }catch(e){ status(e.message,true) } };
 $('#outDir').value=store.get('outDir')||''; $('#outDir').onchange=e=>store.set('outDir',e.target.value.trim());
+
+// ---------- performances ----------
+const PCOL=['#8c93a1','#6aa3ff','#3ecf8e','#f5b546','#c38cff','#ff7a90','#4dd0e1','#ffd166','#ef476f','#ff4d6d','#9b5de5','#06d6a0','#f78c6b','#118ab2','#b5b5b5'];
+const PTYPE={ouverture:'Ouverture',detection:'Détection',generation:'Génération',ecriture:'Écriture'};
+async function refreshPerf(){
+  if(!$('#perf').classList.contains('on')) return;
+  try{
+    const r=await api('/api/perf'), L=$('#perfList'); const lab=Object.fromEntries(r.etapes);
+    const col=Object.fromEntries(r.etapes.map(([k],i)=>[k,PCOL[i%PCOL.length]]));
+    if(!r.historique.length){ L.innerHTML='<div class="hint">Aucune mesure pour l\'instant : ouvre, détecte ou génère une page.</div>' }
+    else L.innerHTML=r.historique.slice().reverse().map(h=>{
+      const et=Object.entries(h.etapes).sort((a,b)=>b[1].s-a[1].s), tot=h.total_s||1e-9;
+      const c=h.compteurs||{}, mp=h.memoire_pic||{};
+      const cnt=[['blocs_detectes','blocs détectés'],['blocs_gardes','gardés'],['blocs_ignores','ignorés'],['zones_detectees','zones'],['tags','tags'],
+        ['bulles_unies','bulles unies'],['zones_lama_seul','fonds simples (LaMa)'],['zones_sdxl','zones SDXL'],['variantes_sdxl','variantes']]
+        .filter(([k])=>c[k]!==undefined).map(([k,l])=>`${c[k]} ${l}`).join(' · ');
+      const mem=[mp.ram_mo!=null?`RAM ${mp.ram_mo} Mo`:'', mp.vram_pic_mo!=null?`VRAM pic ${mp.vram_pic_mo} Mo (carte ${mp.vram_utilisee_carte_mo}/${mp.vram_totale_mo} Mo)`:''].filter(Boolean).join(' · ');
+      return `<div class="pcard"><div class="t"><b>${PTYPE[h.type]||h.type} — ${h.page||''}${h.info&&h.info.qualite?' ('+h.info.qualite+')':''}</b><span>${h.debut} · <b style="color:var(--text)">${h.total_s.toFixed(1)} s</b></span></div>
+        <div class="pbar">${et.map(([k,v])=>`<div title="${lab[k]||k} ${v.s.toFixed(2)} s" style="width:${100*v.s/tot}%;background:${col[k]||'#888'}"></div>`).join('')}</div>
+        ${et.map(([k,v])=>`<div class="prow"><span><i style="background:${col[k]||'#888'}"></i>${lab[k]||k}${v.appels>1?` ×${v.appels}`:''}</span><span>${v.s.toFixed(2)} s</span><span>${Math.round(100*v.s/tot)} %</span></div>`).join('')}
+        ${h.autres_s>0.05?`<div class="prow"><span><i style="background:#444"></i>Autres (non mesuré)</span><span>${h.autres_s.toFixed(2)} s</span><span>${Math.round(100*h.autres_s/tot)} %</span></div>`:''}
+        <div class="pmeta">${cnt}${h.variante_moy_s?`<br>Génération moyenne : ${h.variante_moy_s.toFixed(1)} s / variante`:''}${h.zones_par_min?` · Débit : ${h.zones_par_min} zones/min`:''}${mem?'<br>'+mem:''}</div></div>`;
+    }).join('');
+  }catch(e){}
+  clearTimeout(refreshPerf.t); refreshPerf.t=setTimeout(refreshPerf,3000);
+}
+$('#perfBtn').onclick=()=>{ $('#perf').classList.toggle('on'); refreshPerf() };
+$('#perfClose').onclick=()=>$('#perf').classList.remove('on');
 
 // ---------- clavier ----------
 document.addEventListener('keydown',e=>{

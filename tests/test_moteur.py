@@ -1,0 +1,173 @@
+"""Tests rapides (sans GPU) du moteur, du profiler et de l'API.
+Lancer :  %USERPROFILE%\\sdenv\\.venv\\Scripts\\python.exe -m pytest tests -q
+Ils travaillent uniquement sur des PSD synthetiques crees dans un dossier temporaire."""
+import json, os, sys
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import moteur as M  # noqa: E402
+import profil       # noqa: E402
+from psd_tools import PSDImage                    # noqa: E402
+from psd_tools.api.layers import PixelLayer       # noqa: E402
+
+
+def make_psd(path, w=300, h=400, couleur=(200, 220, 240), calques=("Origine", "Clean - Unywa")):
+    psd = PSDImage.new("RGB", (w, h))
+    for i, nom in enumerate(calques):
+        img = Image.new("RGBA", (w, h), couleur + (255,) if i == 0 else (0, 0, 0, 0))
+        if i == 0:
+            ImageDraw.Draw(img).rectangle([20, 20, 120, 80], fill=(30, 30, 30, 255))
+        psd.append(PixelLayer.frompil(img, psd, nom, 0, 0))
+    psd.save(path)
+    return path
+
+
+# ---------------- tri du texte ----------------
+def test_keep_line_coreen_et_liste():
+    ign = [M._norm(x) for x in ["RANKER'S RETURN", "Crescent Moon", "REDICE STUDIO"]]
+    assert M.keep_line("THAT CONCLUDES THE FOOTAGE", ign)
+    assert not M.keep_line("그림 · 도토리, 박승빈", ign)              # credits coreens
+    assert not M.keep_line("RANKER'SRETURN", ign)                    # titre de la liste
+    assert not M.keep_line("ETURN", ign)                             # morceau du titre
+    assert not M.keep_line("Crescentfo", ign)                        # logo mal lu
+    assert M.keep_line("LET CRESCENT MOON'S ORIENTATION BEGIN!", ign)  # dialogue qui cite le nom
+
+
+def test_ignore_list_lit_le_fichier():
+    lst = M.ignore_list()
+    assert all(len(x) >= 3 for x in lst)
+    assert all(x == M._norm(x) for x in lst)
+
+
+# ---------------- zones ----------------
+def test_zones_couvrent_le_masque():
+    m = np.zeros((3000, 800), np.uint8)
+    m[100:150, 100:300] = 255
+    m[2000:2100, 400:700] = 255
+    zs = M.zones(m)
+    assert len(zs) == 2
+    for x0, y0, s, own in zs:
+        assert 0 <= x0 and 0 <= y0 and x0 + s <= 800 and y0 + s <= 3000
+        assert own.shape == (s, s) and own.any()
+    total = sum(int((z[3] > 0).sum()) for z in zs)
+    assert total == int((m > 0).sum())  # chaque pixel du masque est dans exactement une zone
+
+
+def test_split_bubbles_bulle_unie():
+    base = np.full((600, 600, 3), 255, np.uint8)
+    base[250:270, 200:400] = 20          # "texte" noir sur bulle blanche
+    m = np.zeros((600, 600), np.uint8); m[245:275, 195:405] = 255
+    art, b = M.split_bubbles(base, m)
+    assert b is not None and b["count"] == 1
+    assert not art.any()                  # rien a envoyer a l'IA
+    assert np.allclose(b["rgb"][b["alpha"] > 0.99], 255)
+
+
+# ---------------- PSD ----------------
+def test_apply_patches_preserve_calques(tmp_path):
+    p = make_psd(str(tmp_path / "page.psd"))
+    avant = PSDImage.open(p)
+    noms_avant = [l.name for l in avant]
+    pix_avant = [np.array(l.topil()) for l in avant]
+    patch = np.full((50, 60, 3), (255, 0, 0), np.float32)
+    M.apply_patches(p, [(30, 40, patch, np.ones((50, 60), np.float32))])
+    apres = PSDImage.open(p)
+    noms = [l.name for l in apres]
+    assert noms == noms_avant + ["Clean texte"]
+    for l, ref in zip(list(apres)[:len(noms_avant)], pix_avant):
+        assert np.array_equal(np.array(l.topil()), ref)          # calques d'origine intacts
+    comp = np.array(apres.composite(force=True).convert("RGB"))
+    assert (comp[40:90, 30:90] == [255, 0, 0]).all()
+    assert os.path.exists(tmp_path / "backup" / "page.psd")      # copie de l'original
+
+
+def test_apply_patches_cumule(tmp_path):
+    p = make_psd(str(tmp_path / "page.psd"))
+    M.apply_patches(p, [(10, 10, np.full((20, 20, 3), (0, 255, 0), np.float32), np.ones((20, 20), np.float32))])
+    M.apply_patches(p, [(200, 300, np.full((20, 20, 3), (0, 0, 255), np.float32), np.ones((20, 20), np.float32))])
+    psd = PSDImage.open(p)
+    assert [l.name for l in psd].count("Clean texte") == 1
+    comp = np.array(psd.composite(force=True).convert("RGB"))
+    assert (comp[10:30, 10:30] == [0, 255, 0]).all() and (comp[300:320, 200:220] == [0, 0, 255]).all()
+    # regression : entre les deux patchs, la page d'origine doit rester visible (pas de noir)
+    ref = np.array(PSDImage.open(str(tmp_path / "backup" / "page.psd")).composite(force=True).convert("RGB"))
+    hors = np.ones(comp.shape[:2], bool); hors[10:30, 10:30] = False; hors[300:320, 200:220] = False
+    assert np.abs(comp.astype(int) - ref.astype(int)).max(2)[hors].max() <= 2
+
+
+def test_load_masque_et_backup_unique(tmp_path):
+    p = str(tmp_path / "page.psd")
+    psd = PSDImage.new("RGB", (100, 100))
+    psd.append(PixelLayer.frompil(Image.new("RGBA", (100, 100), (255, 255, 255, 255)), psd, "Origine", 0, 0))
+    mk = Image.new("RGBA", (100, 100), (0, 0, 0, 0)); ImageDraw.Draw(mk).rectangle([10, 10, 30, 30], fill=(255, 0, 0, 255))
+    psd.append(PixelLayer.frompil(mk, psd, "masque", 0, 0)); psd.save(p)
+    base, mask = M.load(p)
+    assert base.shape == (100, 100, 3) and (base == 255).all()   # le masque n'est pas dans l'image
+    assert mask[20, 20] == 255 and mask[50, 50] == 0
+    M.backup(p); open(p, "ab").write(b"x"); M.backup(p)
+    assert os.path.getsize(tmp_path / "backup" / "page.psd") < os.path.getsize(p)  # la 1re copie n'est pas ecrasee
+
+
+# ---------------- profiler ----------------
+def test_profiler_inactif_ne_fait_rien():
+    profil.desactiver()
+    with profil.etape("lama"):
+        pass
+    profil.compte("zones_sdxl")
+    assert profil.courant() is profil._RIEN
+
+
+def test_profiler_mesure(tmp_path, monkeypatch):
+    monkeypatch.setattr(profil, "PERF_DIR", str(tmp_path))
+    p = profil.Profil("generation", "x/page.psd", qualite="rapide"); profil.activer(p)
+    try:
+        with profil.etape("lama", zone=0):
+            sum(range(10000))
+        with profil.etape("lama", zone=1):
+            pass
+        profil.compte("zones_sdxl", 2)
+    finally:
+        profil.desactiver()
+    d = p.fin().resume()
+    assert d["etapes"]["lama"]["appels"] == 2 and d["compteurs"]["zones_sdxl"] == 2
+    assert set(d["zones"]) == {"0", "1"} and d["page"] == "page.psd"
+    assert len(os.listdir(tmp_path)) == 1
+    json.loads(open(os.path.join(tmp_path, os.listdir(tmp_path)[0]), encoding="utf-8").read())
+
+
+def test_profiler_threads():
+    p = profil.Profil("generation", "page.psd")
+    import threading
+    f = profil.lance(lambda: profil.compte("zones_lama_seul"), p)
+    t = threading.Thread(target=f); t.start(); t.join()
+    assert p.compteurs["zones_lama_seul"] == 1
+
+
+# ---------------- API ----------------
+@pytest.fixture
+def client():
+    from fastapi.testclient import TestClient
+    import app
+    return TestClient(app.app)
+
+
+def test_api_erreurs(client):
+    assert client.post("/api/open", json={"path": "C:/n/existe/pas.psd"}).status_code == 404
+    assert client.post("/api/apply", json={"job": "inconnu", "choices": {}}).status_code == 404
+    assert client.get("/api/zip", params={"paths": json.dumps(["C:/n/existe/pas.psd"])}).status_code == 404
+    assert client.get("/api/download", params={"path": "C:/Windows/win.ini"}).status_code == 404  # pas un PSD
+
+
+def test_api_open_perf_et_masque_mauvaise_taille(client, tmp_path):
+    p = make_psd(str(tmp_path / "page.psd"))
+    r = client.post("/api/open", json={"path": p}).json()
+    assert (r["w"], r["h"]) == (300, 400)
+    h = client.get("/api/perf").json()
+    assert any(x["type"] == "ouverture" and x["page"] == "page.psd" for x in h["historique"])
+    import base64, io
+    b = io.BytesIO(); Image.new("RGBA", (10, 10)).save(b, "PNG")
+    bad = "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+    assert client.post("/api/generate", json={"path": p, "mask": bad}).status_code == 400
+    assert client.post("/api/generate", json={"path": p, "mask": bad, "qualite": "ultra"}).status_code == 400

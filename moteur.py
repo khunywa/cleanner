@@ -386,7 +386,9 @@ def split_bubbles(base, mask):
         return art, None
     ys, xs = np.nonzero(A)
     t, b, l, r = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-    return art, dict(x=int(l), y=int(t), rgb=fill[t:b, l:r], alpha=A[t:b, l:r], count=nb)
+    # copies (et non vues) : liberent les tableaux pleine page. float16 est exact ici : valeurs = medianes
+    # de pixels 8 bits (entiers ou .5) ou pixels LaMa 8 bits, toutes representables sans erreur.
+    return art, dict(x=int(l), y=int(t), rgb=fill[t:b, l:r].astype(np.float16), alpha=A[t:b, l:r].copy(), count=nb)
 
 
 def pipe():
@@ -482,7 +484,7 @@ def prepare_zone(base, zone, zi=None):
     sur la zone precedente."""
     x0, y0, side, cm = zone
     with etape("crops", zone=zi):
-        crop = base[y0:y0 + side, x0:x0 + side]
+        crop = base[y0:y0 + side, x0:x0 + side].copy()  # copie : ne garde pas toute la page en memoire
         cm = cv2.dilate(cm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
         alpha = cv2.GaussianBlur(cv2.dilate(cm, np.ones((7, 7), np.uint8)).astype(np.float32) / 255, (0, 0), 3)
     with _lama_lock:
@@ -516,8 +518,14 @@ def _sdxl(zi, on_step, **kw):
     return out, t1 - t0
 
 
+def apercu(sd, crop, alpha):
+    """Apercu d'une variante fusionnee avec l'original (calcule a la demande, rien n'est stocke)."""
+    return (sd.astype(np.float32) * alpha[..., None] + crop * (1 - alpha[..., None])).astype(np.uint8)
+
+
 def generate_zone(base, zone, seeds, qualite, prompt, on_step=None, prep=None, zi=None):
-    """Genere une variante par graine. Renvoie (original, alpha, {graine: (rgb_ia, apercu)})."""
+    """Genere une variante par graine. Renvoie (original, alpha, {graine: rgb_ia uint8}).
+    L'apercu fusionne s'obtient avec apercu(rgb_ia, original, alpha)."""
     side = zone[2]
     q = QUALITES[qualite]
     crop, cm, alpha, pre = prep or prepare_zone(base, zone, zi)
@@ -539,9 +547,8 @@ def generate_zone(base, zone, seeds, qualite, prompt, on_step=None, prep=None, z
         profil.courant().variantes.append(dv)
         profil.compte("variantes_sdxl")
         with etape("fusion", zone=zi):
-            sd = np.array(out.resize((side, side), Image.LANCZOS)).astype(np.float32)
-            preview = (sd * alpha[..., None] + crop * (1 - alpha[..., None])).astype(np.uint8)
-        res[s] = (sd, preview)
+            # uint8 : c'est deja le format de sortie de SDXL (sans perte) ; 4x moins de RAM que float32
+            res[s] = np.array(out.resize((side, side), Image.LANCZOS))
         profil.courant().memoire()
     return crop, alpha, res
 

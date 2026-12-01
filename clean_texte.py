@@ -32,9 +32,9 @@ def run(path, args):
     zs = M.zones(mask)
     for zi, z in enumerate(zs, 1):
         crop, alpha, res = M.generate_zone(base, z, seeds, args.qualite, args.prompt)
-        patches.append((z[0], z[1], res[apply_seed][0], alpha))
+        patches.append((z[0], z[1], res[apply_seed], alpha))
         if not args.appliquer:
-            tiles = [("original", crop)] + [(f"variante {s}", res[s][1]) for s in seeds]
+            tiles = [("original", crop)] + [(f"variante {s}", M.apercu(res[s], crop, alpha)) for s in seeds]
             cols = min(len(tiles), 3); rows = (len(tiles) + cols - 1) // cols; ts = min(z[2], 600)
             sheet = Image.new("RGB", (cols * ts, rows * (ts + 34)), "white"); d = ImageDraw.Draw(sheet)
             for k, (lab, t) in enumerate(tiles):

@@ -12,7 +12,25 @@ import profil
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "fichiers")  # copies de travail des PSD glisses dans la page
 app = FastAPI()
-CACHE = {}   # chemin -> dict(base, mask, mtime)
+from collections import OrderedDict
+CACHE = OrderedDict()   # chemin -> dict(base, mask, mtime), les plus recents a la fin
+
+
+def _cache_max():
+    """Nombre de pages gardees en memoire (environ 40 a 50 Mo chacune). Reglable avec la variable
+    d'environnement CLEAN_CACHE_PAGES ; sinon adapte a la RAM disponible (entre 3 et 12)."""
+    v = os.environ.get("CLEAN_CACHE_PAGES")
+    if v and v.isdigit() and int(v) > 0:
+        return int(v)
+    try:
+        import psutil
+        return max(3, min(12, int(psutil.virtual_memory().available / 2**30 / 2)))
+    except Exception:
+        return 6
+
+
+CACHE_MAX = _cache_max()
+CACHE_LOCK = threading.Lock()
 JOBS = {}    # id -> etat de la generation
 FILE_LOCK = threading.Lock()
 
@@ -26,17 +44,26 @@ def get_doc(path):
     if not os.path.isfile(path):
         raise HTTPException(404, "Fichier introuvable")
     mt = os.path.getmtime(path)
-    d = CACHE.get(path)
-    if not d or d["mtime"] != mt:
-        p = None
-        if profil.courant() is profil._RIEN:  # ouverture seule : profil dedie
-            p = profil.Profil("ouverture", path); profil.activer(p)
-        try:
-            base, mask = M.load(path)
-        finally:
-            if p:
-                profil.desactiver(); p.fin()
-        d = CACHE[path] = dict(base=base, mask=mask, mtime=mt)
+    with CACHE_LOCK:
+        d = CACHE.get(path)
+        if d and d["mtime"] == mt:
+            CACHE.move_to_end(path)
+            return d
+    p = None
+    if profil.courant() is profil._RIEN:  # ouverture seule : profil dedie
+        p = profil.Profil("ouverture", path); profil.activer(p)
+    try:
+        base, mask = M.load(path)
+    finally:
+        if p:
+            profil.desactiver(); p.fin()
+    d = dict(base=base, mask=mask, mtime=mt)
+    with CACHE_LOCK:
+        CACHE[path] = d; CACHE.move_to_end(path)
+        # une page retiree du cache reste en memoire tant qu'un traitement en cours l'utilise
+        # (reference Python), puis elle sera simplement relue depuis le PSD si on y revient
+        while len(CACHE) > CACHE_MAX:
+            CACHE.popitem(last=False)
     return d
 
 
@@ -231,10 +258,20 @@ def generate(r: GenReq):
         raise HTTPException(400, "Taille du masque incorrecte")
     mask = ((a > 10) * 255).astype(np.uint8)
     jid = uuid.uuid4().hex[:10]
+    # une nouvelle generation de la page remplace les precedentes (terminees) : leurs images ne sont plus
+    # accessibles depuis l'interface, on les libere. Une generation encore en cours n'est jamais touchee.
+    for k, old in list(JOBS.items()):
+        if old.get("path") == r.path and old.get("state") != "en cours":
+            _liberer(old)
     JOBS[jid] = dict(state="en cours", message="En attente du GPU…", done=0, total=1, eta=None,
                      zones=[], data=[], path=r.path, bulles=None, nbulles=0)
     threading.Thread(target=run_job, args=(jid, r.path, mask, r.qualite, r.prompt), daemon=True).start()
     return {"job": jid}
+
+
+def _liberer(j):
+    """Libere les images d'une generation (garde l'etat et les mesures)."""
+    j["data"] = []; j["bulles"] = None; j["libere"] = True
 
 
 @app.get("/api/job/{jid}")
@@ -253,7 +290,10 @@ def job(jid: str):
 
 @app.get("/api/job/{jid}/bulles.png")
 def job_bulles(jid: str):
-    b = JOBS[jid]["bulles"]
+    j = JOBS.get(jid)
+    if not j or not j.get("bulles"):
+        raise HTTPException(404, "Résultat introuvable (déjà appliqué ou remplacé)")
+    b = j["bulles"]
     rgba = np.dstack([np.clip(b["rgb"], 0, 255).astype(np.uint8), (b["alpha"] * 255).astype(np.uint8)])
     buf = io.BytesIO(); Image.fromarray(rgba, "RGBA").save(buf, "PNG")
     return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
@@ -261,8 +301,11 @@ def job_bulles(jid: str):
 
 @app.get("/api/job/{jid}/{zi}/{seed}.jpg")
 def job_img(jid: str, zi: int, seed: int):
-    z = JOBS[jid]["data"][zi]
-    return jpeg(z["crop"] if seed == 0 else z["res"][seed][1])
+    j = JOBS.get(jid)
+    if not j or j.get("libere") or zi >= len(j["data"]) or (seed and seed not in j["data"][zi]["res"]):
+        raise HTTPException(404, "Résultat introuvable (déjà appliqué ou remplacé)")
+    z = j["data"][zi]
+    return jpeg(z["crop"] if seed == 0 else M.apercu(z["res"][seed], z["crop"], z["alpha"]))
 
 
 class ApplyReq(BaseModel):
@@ -294,6 +337,10 @@ def apply(r: ApplyReq):
     j = JOBS.get(r.job)
     if not j:
         raise HTTPException(404)
+    if j.get("libere"):
+        raise HTTPException(410, "Cette génération a déjà été appliquée ou remplacée")
+    if j.get("state") != "fini":
+        raise HTTPException(409, "La génération n'est pas terminée")
     patches = []
     b = j["bulles"]
     if b and int(r.choices.get("bulles", 0)):
@@ -301,7 +348,7 @@ def apply(r: ApplyReq):
     for zi, z in enumerate(j["data"]):
         s = int(r.choices.get(str(zi), 0))
         if s:
-            patches.append((z["x"], z["y"], z["res"][s][0], z["alpha"]))
+            patches.append((z["x"], z["y"], z["res"][s], z["alpha"]))
     if not patches:
         raise HTTPException(400, "Rien à appliquer")
     dest = r.dest.strip().strip('"')
@@ -313,7 +360,10 @@ def apply(r: ApplyReq):
             M.apply_patches(j["path"], patches)
     finally:
         profil.desactiver(); p.fin()
-    CACHE.pop(j["path"], None)
+    with CACHE_LOCK:
+        CACHE.pop(j["path"], None)
+    nbulles = j["nbulles"]
+    _liberer(j)  # ecrit dans le PSD : les images de cette generation ne servent plus
     copied = None
     if dest:
         import shutil
@@ -321,7 +371,7 @@ def apply(r: ApplyReq):
         if os.path.abspath(copied) != os.path.abspath(j["path"]):
             shutil.copy2(j["path"], copied)
     nz = len(patches) - (1 if b and int(r.choices.get("bulles", 0)) else 0)
-    return {"ok": True, "zones": nz, "bulles": j["nbulles"] if len(patches) > nz else 0, "copie": copied}
+    return {"ok": True, "zones": nz, "bulles": nbulles if len(patches) > nz else 0, "copie": copied}
 
 
 def purge_work(days=7):

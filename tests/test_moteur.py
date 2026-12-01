@@ -192,3 +192,95 @@ def test_api_open_perf_et_masque_mauvaise_taille(client, tmp_path):
     bad = "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
     assert client.post("/api/generate", json={"path": p, "mask": bad}).status_code == 400
     assert client.post("/api/generate", json={"path": p, "mask": bad, "qualite": "ultra"}).status_code == 400
+
+
+# ---------------- optimisation 1 : memoire ----------------
+def test_apercu_identique_ancien_calcul():
+    rng = np.random.default_rng(0)
+    sd = rng.integers(0, 256, (64, 64, 3), dtype=np.uint8)
+    crop = rng.integers(0, 256, (64, 64, 3), dtype=np.uint8)
+    alpha = rng.random((64, 64), dtype=np.float32)
+    ancien = (sd.astype(np.float32) * alpha[..., None] + crop * (1 - alpha[..., None])).astype(np.uint8)
+    assert np.array_equal(M.apercu(sd, crop, alpha), ancien)
+
+
+def test_bulles_sans_vue_pleine_page_et_exactes():
+    base = np.full((800, 600, 3), 250, np.uint8)
+    base[300:320, 200:400] = 20
+    m = np.zeros((800, 600), np.uint8); m[295:325, 195:405] = 255
+    _, b = M.split_bubbles(base, m)
+    assert b["rgb"].base is None and b["alpha"].base is None      # copies compactes, pas des vues
+    assert b["rgb"].dtype == np.float16
+    v = b["rgb"].astype(np.float32)
+    assert np.array_equal(v * 2, np.round(v * 2))                  # valeurs entieres ou .5 : float16 exact
+
+
+def _psd_bulle(path):
+    psd = PSDImage.new("RGB", (400, 600))
+    img = Image.new("RGBA", (400, 600), (255, 255, 255, 255))
+    ImageDraw.Draw(img).rectangle([100, 200, 300, 230], fill=(10, 10, 10, 255))
+    psd.append(PixelLayer.frompil(img, psd, "Origine", 0, 0)); psd.save(path)
+    return path
+
+
+def _masque_png(w, h, box):
+    import base64, io
+    a = Image.new("RGBA", (w, h), (0, 0, 0, 0)); ImageDraw.Draw(a).rectangle(box, fill=(255, 0, 0, 255))
+    b = io.BytesIO(); a.save(b, "PNG")
+    return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+def _attendre(client, jid):
+    import time
+    for _ in range(200):
+        j = client.get(f"/api/job/{jid}").json()
+        if j["state"] != "en cours":
+            return j
+        time.sleep(0.05)
+    raise AssertionError("generation bloquee")
+
+
+def test_api_liberation_apres_application(client, tmp_path):
+    import app
+    p = _psd_bulle(str(tmp_path / "p.psd"))
+    client.post("/api/open", json={"path": p})
+    jid = client.post("/api/generate", json={"path": p, "mask": _masque_png(400, 600, [95, 195, 305, 235]), "qualite": "rapide"}).json()["job"]
+    j = _attendre(client, jid)
+    assert j["state"] == "fini" and j["nbulles"] == 1          # bulle unie : aucun modele charge
+    assert client.get(f"/api/job/{jid}/bulles.png").status_code == 200
+    r = client.post("/api/apply", json={"job": jid, "choices": {"bulles": 1}})
+    assert r.status_code == 200 and r.json()["bulles"] == 1
+    assert app.JOBS[jid]["libere"] and app.JOBS[jid]["bulles"] is None and app.JOBS[jid]["data"] == []
+    assert client.get(f"/api/job/{jid}/bulles.png").status_code == 404
+    assert client.post("/api/apply", json={"job": jid, "choices": {"bulles": 1}}).status_code == 410
+    comp = np.array(PSDImage.open(p).composite(force=True).convert("RGB"))
+    assert (comp[205:225, 110:290] == 255).all()                  # texte efface dans le PSD
+
+
+def test_api_nouvelle_generation_libere_l_ancienne(client, tmp_path):
+    import app
+    p = _psd_bulle(str(tmp_path / "p.psd"))
+    mk = _masque_png(400, 600, [95, 195, 305, 235])
+    j1 = client.post("/api/generate", json={"path": p, "mask": mk}).json()["job"]; _attendre(client, j1)
+    j2 = client.post("/api/generate", json={"path": p, "mask": mk}).json()["job"]; _attendre(client, j2)
+    assert app.JOBS[j1].get("libere") and not app.JOBS[j2].get("libere")
+    assert client.post("/api/apply", json={"job": j2, "choices": {"bulles": 1}}).status_code == 200
+
+
+def test_api_pas_d_application_pendant_generation(client):
+    import app
+    app.JOBS["encours"] = dict(state="en cours", data=[], bulles=None, nbulles=0, path="x.psd")
+    assert client.post("/api/apply", json={"job": "encours", "choices": {}}).status_code == 409
+    del app.JOBS["encours"]
+
+
+def test_cache_limite(client, tmp_path, monkeypatch):
+    import app
+    monkeypatch.setattr(app, "CACHE_MAX", 2)
+    app.CACHE.clear()
+    ps = [make_psd(str(tmp_path / f"{i}.psd")) for i in range(3)]
+    for p in ps:
+        assert client.post("/api/open", json={"path": p}).status_code == 200
+    assert list(app.CACHE) == ps[1:]                              # la plus ancienne est sortie du cache
+    assert client.post("/api/open", json={"path": ps[0]}).json()["w"] == 300   # relue sans probleme
+    assert list(app.CACHE) == [ps[2], ps[0]]

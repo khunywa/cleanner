@@ -344,3 +344,112 @@ def test_tags_identique_a_la_recherche_exhaustive():
         tt = cv2.resize(T, None, fx=s, fy=s); base[y:y + tt.shape[0], x:x + tt.shape[1]] = tt
     m1, n1 = M.detect_tags(base); m2, n2 = _tags_exhaustif(base)
     assert n1 == n2 == 3 and np.array_equal(m1, m2)
+
+
+# ---------------- optimisation 5 : chevauchement CPU / GPU ----------------
+def test_split_bubbles_egal_classer_plus_finir():
+    base = np.full((600, 600, 3), 255, np.uint8); base[250:270, 200:400] = 20
+    m = np.zeros((600, 600), np.uint8); m[245:275, 195:405] = 255
+    a1, b1 = M.split_bubbles(base, m)
+    a2, etat = M.classer_bulles(base, m); b2 = M.finir_bulles(base, etat)
+    assert np.array_equal(a1, a2) and np.array_equal(b1["rgb"], b2["rgb"]) and np.array_equal(b1["alpha"], b2["alpha"])
+
+
+def _psd_bulle_et_dessin(path):
+    psd = PSDImage.new("RGB", (800, 1600))
+    rng = np.random.default_rng(3)
+    img = np.full((1600, 800, 4), 255, np.uint8)
+    img[900:1500, :, :3] = rng.integers(0, 256, (600, 800, 3), dtype=np.uint8)   # zone "dessinee"
+    img[200:230, 200:600, :3] = 10                                                # texte dans une bulle blanche
+    img[1150:1180, 200:600, :3] = 10                                              # texte sur le dessin
+    psd.append(PixelLayer.frompil(Image.fromarray(img, "RGBA"), psd, "Origine", 0, 0)); psd.save(path)
+    return path
+
+
+# ---------------- Mode "bulles blanches" ----------------
+def _page_trois_textes():
+    """Texte dans une bulle blanche, dans une bulle grise unie, et sur un dessin."""
+    rng = np.random.default_rng(5)
+    base = np.full((1200, 600, 3), 255, np.uint8)
+    base[400:700] = 128                                                   # bulle grise
+    base[800:1200] = rng.integers(0, 256, (400, 600, 3), dtype=np.uint8)  # dessin
+    m = np.zeros((1200, 600), np.uint8)
+    for y in (150, 540, 1000):
+        base[y:y + 20, 200:400] = 20; m[y - 5:y + 25, 195:405] = 255
+    return base, m
+
+
+def test_bulles_blanches_ne_garde_que_le_blanc():
+    base, m = _page_trois_textes()
+    f = M.bulles_blanches(base, m)
+    assert np.array_equal(f[:400], m[:400])        # bulle blanche gardee entiere
+    assert not f[400:].any()                       # bulle grise et dessin ignores
+
+
+def test_classer_bulles_blanches_seulement():
+    base, m = _page_trois_textes()
+    _, (fill, A, nb, zs) = M.classer_bulles(base, m, blanches=True)
+    assert nb == 1 and zs == [] and not A[400:].any()
+    b = M.finir_bulles(base, (fill, A, nb, zs))
+    assert b["count"] == 1 and np.allclose(b["rgb"][b["alpha"] > 0.99], 255)
+    # le mode normal n'est pas modifie : la bulle grise est aussi remplie
+    assert M.classer_bulles(base, m)[1][2] == 2
+
+
+def test_api_mode_bulles_sans_ia(client, tmp_path, monkeypatch):
+    def interdit(*a, **k):
+        raise AssertionError("aucun modele ne doit tourner en mode bulles")
+    monkeypatch.setattr(M, "pipe", interdit); monkeypatch.setattr(M, "prepare_zone", interdit)
+    monkeypatch.setattr(M, "lama", interdit)
+    p = _psd_bulle_et_dessin(str(tmp_path / "p.psd"))
+    import base64, io
+    mk = _masque_png(800, 1600, [190, 190, 610, 240])
+    a = Image.open(io.BytesIO(base64.b64decode(mk.split(",", 1)[1]))); ImageDraw.Draw(a).rectangle([190, 1140, 610, 1190], fill=(255, 0, 0, 255))
+    b = io.BytesIO(); a.save(b, "PNG"); mk = "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+    avant = np.array(PSDImage.open(p).composite(force=True).convert("RGB"))
+    jid = client.post("/api/generate", json={"path": p, "mask": mk, "qualite": "bulles"}).json()["job"]
+    j = _attendre(client, jid)
+    assert j["state"] == "fini" and j["nbulles"] == 1 and j["zones"] == []
+    assert client.post("/api/apply", json={"job": jid, "choices": {"bulles": 1}}).json()["bulles"] == 1
+    comp = np.array(PSDImage.open(p).composite(force=True).convert("RGB"))
+    assert (comp[200:230, 200:600] == 255).all()                        # bulle nettoyee
+    assert np.array_equal(comp[900:1500], avant[900:1500])              # dessin intact
+    assert client.post("/api/generate", json={"path": p, "mask": _masque_png(800, 1600, [190, 1140, 610, 1190]),
+                                              "qualite": "bulles"}).status_code == 200
+
+
+def test_api_detection_bulles_blanches(client, tmp_path, monkeypatch):
+    import app
+    app.DETECT_CACHE.clear()
+    p = _psd_bulle_et_dessin(str(tmp_path / "p.psd"))
+    t = np.zeros((1600, 800), np.uint8); t[195:235, 195:605] = 255; t[1145:1185, 195:605] = 255
+    tg = np.zeros((1600, 800), np.uint8); tg[1300:1340, 50:150] = 255
+    monkeypatch.setattr(M, "detect_text", lambda base, sfx=False, **k: t.copy())
+    monkeypatch.setattr(M, "detect_tags", lambda base: (tg.copy(), 1))
+    tout = client.post("/api/detect", json={"path": p}).json()
+    bul = client.post("/api/detect", json={"path": p, "bulles": True}).json()
+    assert tout["zones"] == 2 and tout["tags"] == 1
+    assert bul["zones"] == 1 and not bul.get("cache")
+    import base64, io
+    mk = np.array(Image.open(io.BytesIO(base64.b64decode(bul["mask"].split(",", 1)[1]))).convert("RGBA"))[..., 3] > 10
+    assert mk[200:230, 200:600].all() and not mk[900:].any()           # ni texte sur dessin, ni tag
+    seul = client.post("/api/detect", json={"path": p, "bulles": True, "texte": False, "tags": False}).json()
+    assert seul["zones"] == 1 and seul["mask"] == bul["mask"]          # la case suffit, sans cocher Texte
+
+
+def test_bulle_degradee_pas_blanche():
+    """Bulle blanche juste autour des lettres mais en degrade/texture plus loin (cas reel, indomitable 163 p10)."""
+    rng = np.random.default_rng(7)
+    base = np.full((600, 600, 3), 255, np.uint8)
+    yy = np.arange(600)[:, None]
+    deg = np.clip(255 - np.abs(yy - 300) * 0.25, 0, 255) - rng.integers(0, 12, (600, 600))
+    base[:] = np.clip(deg, 0, 255).astype(np.uint8)[..., None]
+    base[285:300, 250:350] = 255; base[270:315, 240:360] = 255     # halo blanc net autour du texte
+    base[290:296, 260:340] = 20
+    m = np.zeros((600, 600), np.uint8); m[287:299, 257:343] = 255
+    assert not M.bulles_blanches(base, m).any()
+    assert M.classer_bulles(base, m, blanches=True)[1][2] == 0
+    # modes Rapide/Normal/Max : pas de remplissage uni non plus -> fond simple pour LaMa
+    art, (fill, A, nb, zs) = M.classer_bulles(base, m)
+    assert nb == 0 and len(zs) == 1 and not art.any()
+

@@ -353,6 +353,65 @@ def _scores_tag(img, small, tt, seuil):
 def split_bubbles(base, mask):
     """Separe le masque en texte dans une bulle unie (rempli directement de sa couleur)
     et texte sur le dessin (a regenerer par l'IA). Renvoie (masque_dessin, patch_bulles ou None)."""
+    art, etat = classer_bulles(base, mask)
+    return art, finir_bulles(base, etat)
+
+
+BULLE_MARGE = 160     # pixels autour du texte examines pour juger si toute la bulle est unie
+BULLE_PLAT_MIN = 0.75 # part de la bulle a moins de 6 niveaux de sa couleur (vraies bulles : >= 0.93,
+                      # bulle en degrade/texture claire autour du texte : ~0.16)
+
+
+def est_blanche(base, y0, y1, x0, x1, o8, med, uni):
+    """Texte dans une bulle blanche unie : anneau proche du texte uni et blanc (ou presque : papier
+    legerement teinte), et bulle plate (voir est_plate)."""
+    return uni > 0.93 and float(np.min(med)) > 200 and est_plate(base, y0, y1, x0, x1, o8, med)
+
+
+def est_plate(base, y0, y1, x0, x1, o8, med):
+    """Toute la surface de la couleur med qui prolonge l'anneau autour du texte est plate. Une bulle en
+    degrade ou texturee peut etre unie juste autour des lettres : la remplir d'une couleur unique
+    laisserait une tache visible."""
+    H, W = base.shape[:2]; m = BULLE_MARGE
+    Y0, Y1, X0, X1 = max(y0 - m, 0), min(y1 + m, H), max(x0 - m, 0), min(x1 + m, W)
+    reg = base[Y0:Y1, X0:X1].astype(np.float32)
+    o = np.zeros(reg.shape[:2], np.uint8); o[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] = o8
+    d = np.abs(reg - med).max(2)
+    proche = d < 25
+    lab, _ = ndimage.label(proche)
+    ring = (cv2.dilate(o, np.ones((13, 13), np.uint8)) > 0) & ~(cv2.dilate(o, np.ones((3, 3), np.uint8)) > 0)
+    ids = np.unique(lab[ring & proche]); ids = ids[ids > 0]
+    fond = np.isin(lab, ids) & ~(cv2.dilate(o, np.ones((7, 7), np.uint8)) > 0)
+    return bool(fond.any()) and float((d[fond] < 6).mean()) >= BULLE_PLAT_MIN
+
+
+def bulles_blanches(base, mask):
+    """Ne garde du masque que le texte pose dans une bulle blanche unie (meme regroupement et meme
+    critere que classer_bulles)."""
+    H, W = mask.shape
+    lab, _ = ndimage.label(cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))))
+    out = np.zeros_like(mask)
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        y0, y1 = max(sl[0].start - 45, 0), min(sl[0].stop + 45, H)
+        x0, x1 = max(sl[1].start - 45, 0), min(sl[1].stop + 45, W)
+        own = (lab[y0:y1, x0:x1] == i) & (mask[y0:y1, x0:x1] > 0)
+        if not own.any():
+            continue
+        o8 = own.astype(np.uint8)
+        ring = (cv2.dilate(o8, np.ones((13, 13), np.uint8)) > 0) & ~(cv2.dilate(o8, np.ones((3, 3), np.uint8)) > 0)
+        px = base[y0:y1, x0:x1][ring].astype(np.float32)
+        if len(px) < 50:
+            continue
+        med = np.median(px, 0)
+        if est_blanche(base, y0, y1, x0, x1, o8, med, (np.abs(px - med).max(1) < 25).mean()):
+            out[y0:y1, x0:x1][own] = mask[y0:y1, x0:x1][own]
+    return out
+
+
+def classer_bulles(base, mask, blanches=False):
+    """1re partie de split_bubbles (rapide, sans LaMa) : renvoie (masque_dessin, etat). Les fonds
+    simples (LaMa sur CPU) sont traites ensuite par finir_bulles(base, etat), qui peut donc tourner
+    pendant que le GPU genere les zones de dessin."""
     _tc = __import__("time").perf_counter()
     H, W = mask.shape
     lab, n = ndimage.label(cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))))
@@ -373,7 +432,9 @@ def split_bubbles(base, mask):
             continue
         med = np.median(px, 0)
         uni = (np.abs(px - med).max(1) < 25).mean()
-        if uni > 0.93:  # fond uni autour du texte -> bulle
+        if blanches and not est_blanche(base, y0, y1, x0, x1, o8, med, uni):
+            continue  # mode "bulles blanches" : le reste (dessin, fonds simples, bulles colorees) n'est pas touche
+        if uni > 0.93 and est_plate(base, y0, y1, x0, x1, o8, med):  # fond uni autour du texte -> bulle
             nb += 1
             # ajoute les effets autour du texte (echo/ombre/lueur clairs) sans toucher au contour de la bulle
             add = _effects(base[y0:y1, x0:x1].astype(np.float32), o8, med)
@@ -402,6 +463,12 @@ def split_bubbles(base, mask):
     profil.compte("bulles_unies", nb)
     zs_simple = zones(simple) if simple.any() else []
     profil.courant().ajoute("classification", __import__("time").perf_counter() - _tc)
+    return art, (fill, A, nb, zs_simple)
+
+
+def finir_bulles(base, etat):
+    """2e partie de split_bubbles : LaMa sur les fonds simples, puis patch compact des bulles."""
+    fill, A, nb, zs_simple = etat
     for z in zs_simple:
         x0, y0, s = z[0], z[1], z[2]
         _, _, alpha, pre = prepare_zone(base, z)
@@ -411,12 +478,12 @@ def split_bubbles(base, mask):
         nb += 1
         profil.compte("zones_lama_seul")
     if not nb:
-        return art, None
+        return None
     ys, xs = np.nonzero(A)
     t, b, l, r = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     # copies (et non vues) : liberent les tableaux pleine page. float16 est exact ici : valeurs = medianes
     # de pixels 8 bits (entiers ou .5) ou pixels LaMa 8 bits, toutes representables sans erreur.
-    return art, dict(x=int(l), y=int(t), rgb=fill[t:b, l:r].astype(np.float16), alpha=A[t:b, l:r].copy(), count=nb)
+    return dict(x=int(l), y=int(t), rgb=fill[t:b, l:r].astype(np.float16), alpha=A[t:b, l:r].copy(), count=nb)
 
 
 def pipe():

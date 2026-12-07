@@ -157,6 +157,7 @@ class DetectReq(BaseModel):
     texte: bool = True
     sfx: bool = False
     tags: bool = True
+    bulles: bool = False   # ne garder que le texte des bulles blanches
 
 
 DETECT_LOCK = threading.Lock()   # une seule detection a la fois (CPU : reseau + OCR)
@@ -171,7 +172,7 @@ def _cle_detection(r):
     if os.path.isdir(M.TAGS_DIR):
         for f in sorted(os.listdir(M.TAGS_DIR)):
             st = os.stat(os.path.join(M.TAGS_DIR, f)); h.update(f"{f}{st.st_size}{st.st_mtime}".encode())
-    return (os.path.abspath(r.path), os.path.getmtime(r.path), r.texte, r.sfx, r.tags, h.hexdigest())
+    return (os.path.abspath(r.path), os.path.getmtime(r.path), r.texte, r.sfx, r.tags, r.bulles, h.hexdigest())
 
 
 @app.post("/api/detect")
@@ -183,7 +184,7 @@ def detect(r: DetectReq):
         if cle in DETECT_CACHE:
             DETECT_CACHE.move_to_end(cle)
             return DETECT_CACHE[cle] | {"cache": True}
-        p = profil.Profil("detection", r.path, sfx=r.sfx, tags=r.tags, texte=r.texte); profil.activer(p)
+        p = profil.Profil("detection", r.path, sfx=r.sfx, tags=r.tags, texte=r.texte, bulles=r.bulles); profil.activer(p)
         try:
             res = _detect(r, p)
         finally:
@@ -199,14 +200,16 @@ def _detect(r, p):
     H, W = base.shape[:2]
     m = np.zeros((H, W), np.uint8); n = nt = 0
     tg, nt = M.detect_tags(base)
-    if r.texte or r.sfx:
+    if r.texte or r.sfx or r.bulles:   # "bulles blanches" suffit a lancer la detection du texte
         t = M.detect_text(base, sfx=r.sfx)
         # le texte qui fait partie d'un tag (ex. "Crescent Moon") depend de la case Tags, pas Texte
         t[M.cv2.dilate(tg, np.ones((31, 31), np.uint8)) > 0] = 0
+        if r.bulles:
+            t = M.bulles_blanches(base, t)
         if t.any():
             _, n = M.ndimage.label(M.cv2.dilate(t, np.ones((25, 25), np.uint8)))
         m = np.maximum(m, t)
-    if r.tags:
+    if r.tags and not r.bulles:   # les tags sont sur le dessin, jamais dans une bulle
         m = np.maximum(m, tg)
     else:
         nt = 0
@@ -230,6 +233,15 @@ def run_job(jid, path, mask, qualite, prompt):
     j = JOBS[jid]
     p = profil.Profil("generation", path, qualite=qualite); profil.activer(p)
     try:
+        if qualite == "bulles":  # bulles blanches seulement : remplissage direct, ni LaMa ni GPU
+            base = get_doc(path)["base"]
+            fill, A, nb, _ = M.classer_bulles(base, mask, blanches=True)[1]
+            b = M.finir_bulles(base, (fill, A, nb, []))
+            if not b:
+                raise ValueError("Aucune bulle blanche dans le masque.")
+            j["bulles"] = b; j["nbulles"] = b["count"]
+            j["state"] = "fini"; j["message"] = f"{b['count']} bulle(s) blanche(s) nettoyée(s)"
+            return
         with M.GPU_LOCK:
             base = get_doc(path)["base"]
             art, bulles = M.split_bubbles(base, mask)
@@ -274,7 +286,7 @@ def run_job(jid, path, mask, qualite, prompt):
 
 @app.post("/api/generate")
 def generate(r: GenReq):
-    if r.qualite not in M.QUALITES:
+    if r.qualite not in M.QUALITES and r.qualite != "bulles":
         raise HTTPException(400, "Qualité inconnue")
     d = get_doc(r.path)
     H, W = d["base"].shape[:2]

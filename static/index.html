@@ -135,6 +135,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
         <label><input type="checkbox" id="oTexte" checked> Texte</label>
         <label><input type="checkbox" id="oTags" checked> Tags de sites</label>
         <label><input type="checkbox" id="oSfx"> SFX</label>
+        <label title="Ne détecte que le texte posé dans une bulle blanche unie (ni dessin, ni tags, ni bulles colorées)"><input type="checkbox" id="oBulles"> Bulles blanches seulement</label>
       </div>
       <details style="margin-bottom:10px"><summary class="hint" style="cursor:pointer">Ne jamais effacer (titres, logos, crédits…)</summary>
         <textarea id="ignore" style="margin-top:6px;min-height:110px;font-size:12px"></textarea>
@@ -154,6 +155,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
     <div class="sec">
       <h3>3 · Qualité</h3>
       <div class="q" id="q">
+        <label><input type="radio" name="q" value="bulles"><div><b>Bulles blanches</b><small>remplit seulement les bulles blanches · sans IA · quelques secondes</small></div></label>
         <label><input type="radio" name="q" value="rapide"><div><b>Rapide</b><small>2 versions · ≈ 35 s par zone</small></div></label>
         <label><input type="radio" name="q" value="normal" checked><div><b>Normal</b><small>4 versions · ≈ 1 min par zone</small></div></label>
         <label><input type="radio" name="q" value="max"><div><b>Max</b><small>6 versions + finition · ≈ 2 min 40 par zone</small></div></label>
@@ -350,7 +352,7 @@ function maskOf(path){  // PNG du masque d'une page (affichee ou non), null si v
   const c=document.createElement('canvas'); c.width=pg.w; c.height=pg.h; const ctx=c.getContext('2d');
   paintMask(ctx, pg.initMask, pg.strokes); return canvasEmpty(ctx)?null:c.toDataURL('image/png');
 }
-const detectOpts=()=>({texte:$('#oTexte').checked, sfx:$('#oSfx').checked, tags:$('#oTags').checked});
+const detectOpts=()=>({texte:$('#oTexte').checked, sfx:$('#oSfx').checked, tags:$('#oTags').checked, bulles:$('#oBulles').checked});
 async function detectPage(path, pre){  // ajoute la detection au masque de la page (affichee ou non)
   const r=pre||await api('/api/detect',{path, ...detectOpts()});  // pre : resultat deja obtenu (detection anticipee)
   const pg=page(path); pg.w=r.w; pg.h=r.h;

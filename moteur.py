@@ -36,6 +36,84 @@ DETECTOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "c
 TAGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "tags")
 
 
+DETECT_GPU = os.environ.get("CLEAN_DETECT_GPU", "1") != "0"   # CLEAN_DETECT_GPU=0 : toujours sur le CPU
+_det_gpu = None   # None = pas encore charge ; False = indisponible (on reste sur le CPU)
+_DET_GPU_LOCK = threading.Lock()   # un seul chargement (prechauffage et 1re detection simultanes)
+
+
+class _Affine(torch.nn.Module):
+    """BatchNorm figee (inference) = multiplication + addition. Remplace les BatchNorm du detecteur :
+    MIOpen n'arrive pas a compiler son noyau BatchNorm sur cette carte (HIPRTC_ERROR_COMPILATION)."""
+    def __init__(self, bn):
+        super().__init__()
+        sc = (bn.weight / torch.sqrt(bn.running_var + bn.eps)).detach()
+        self.register_buffer("a", sc.view(1, -1, 1, 1))
+        self.register_buffer("b", (bn.bias.detach() - bn.running_mean * sc).view(1, -1, 1, 1))
+
+    def forward(self, x):
+        return x * self.a + self.b
+
+
+def _detecteur_gpu():
+    """Le meme modele ONNX converti pour PyTorch, sur la carte graphique (~7x plus rapide que
+    onnxruntime CPU, sorties identiques a 1e-5 pres). False si indisponible."""
+    global _det_gpu
+    with _DET_GPU_LOCK:
+        if _det_gpu is None:
+            _det_gpu = _charger_detecteur_gpu()
+            if _det_gpu is not False:
+                try:  # compile les noyaux MIOpen (~15 s la 1re fois) avant de rendre la main
+                    with torch.no_grad():
+                        _det_gpu(torch.zeros(1, 3, 1024, 1024, device="cuda"))
+                    torch.cuda.synchronize()
+                except Exception as e:
+                    print("Detection sur GPU indisponible, CPU utilise :", e); _det_gpu = False
+    return _det_gpu
+
+
+def _charger_detecteur_gpu():
+    if DETECT_GPU and torch.cuda.is_available():
+        try:
+            with etape("chargement_modeles"):
+                import onnx
+                from onnx2torch import convert
+                net = convert(onnx.load(DETECTOR)).eval()
+                for mod in list(net.modules()):
+                    for nom, c in list(mod.named_children()):
+                        if isinstance(c, torch.nn.modules.batchnorm._BatchNorm):
+                            setattr(mod, nom, _Affine(c))
+                return net.cuda()
+        except Exception as e:  # paquet absent, pilote... : on garde le CPU
+            print("Detection sur GPU indisponible, CPU utilise :", e)
+    return False
+
+
+def prechauffer_detection():
+    """A lancer au demarrage de l'app (dans un fil) : charge le detecteur GPU et compile ses noyaux
+    (~15 s la 1re fois), pour que la 1re detection soit deja rapide. Ne prend pas GPU_LOCK : au
+    demarrage aucune generation ne tourne, et une detection lancee pendant ce temps attend juste la fin
+    du chargement (_DET_GPU_LOCK) au lieu de partir sur le CPU."""
+    if not DETECT_GPU:
+        return
+    try:
+        _detecteur_gpu()
+    except Exception as e:
+        print("Prechauffage de la detection GPU impossible :", e)
+
+
+def _passe_detecteur(inp, gpu):
+    """Une tuile 1024x1024 -> (blk, seg) en numpy, sur le GPU si possible sinon le CPU."""
+    global _det_gpu
+    if gpu:
+        try:
+            with torch.no_grad():
+                o = _det_gpu(torch.from_numpy(inp).cuda())
+            return o[0].float().cpu().numpy(), o[1].float().cpu().numpy()
+        except Exception as e:
+            print("Erreur du detecteur sur GPU, retour au CPU :", e); _det_gpu = False
+    return _det.run(["blk", "seg"], {"images": inp})
+
+
 def detect_text(base, sfx=False, seuil=0.3, aire_min=40):
     """Detection automatique du texte (comic-text-detector). Renvoie un masque uint8 (0/255).
     Le detecteur donne des pixels de texte ET des blocs avec un score de confiance : on ne garde
@@ -51,15 +129,24 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40):
     _td = __import__("time").perf_counter()
     boxes, scores = [], []
     starts = lambda n: sorted(set(list(range(0, max(1, n - 1024), 768)) + [max(0, n - 1024)]))
-    for y in starts(H):
-        for x in starts(W):
-            t = base[y:y + 1024, x:x + 1024]; h, w = t.shape[:2]
-            inp = np.zeros((1024, 1024, 3), np.float32); inp[:h, :w] = t / 255.0
-            blk, s = _det.run(["blk", "seg"], {"images": inp.transpose(2, 0, 1)[None]})
-            seg[y:y + h, x:x + w] = np.maximum(seg[y:y + h, x:x + w], s[0, 0, :h, :w])
-            for b in blk[0][blk[0][:, 4] > 0.2]:
-                boxes.append([float(b[0] - b[2] / 2 + x), float(b[1] - b[3] / 2 + y), float(b[2]), float(b[3])])
-                scores.append(float(b[4]))
+    # GPU seulement s'il est libre : pendant une generation SDXL (detection anticipee de la page
+    # suivante), on ne la ralentit pas, on reste sur le CPU
+    pris = DETECT_GPU and GPU_LOCK.acquire(blocking=False)
+    try:
+        gpu = pris and bool(_detecteur_gpu())
+        profil.compte("detection_gpu" if gpu else "detection_cpu")
+        for y in starts(H):
+            for x in starts(W):
+                t = base[y:y + 1024, x:x + 1024]; h, w = t.shape[:2]
+                inp = np.zeros((1024, 1024, 3), np.float32); inp[:h, :w] = t / 255.0
+                blk, s = _passe_detecteur(inp.transpose(2, 0, 1)[None], gpu and _det_gpu is not False)
+                seg[y:y + h, x:x + w] = np.maximum(seg[y:y + h, x:x + w], s[0, 0, :h, :w])
+                for b in blk[0][blk[0][:, 4] > 0.2]:
+                    boxes.append([float(b[0] - b[2] / 2 + x), float(b[1] - b[3] / 2 + y), float(b[2]), float(b[3])])
+                    scores.append(float(b[4]))
+    finally:
+        if pris:
+            GPU_LOCK.release()
     profil.courant().ajoute("detection", __import__("time").perf_counter() - _td)
     keep = np.zeros((H, W), np.uint8); lines = np.zeros((H, W), np.uint8); drop = np.zeros((H, W), np.uint8)
     ign = ignore_list()

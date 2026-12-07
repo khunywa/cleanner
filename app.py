@@ -426,6 +426,7 @@ def purge_work(days=7):
 
 if __name__ == "__main__":
     purge_work()
+    threading.Thread(target=M.prechauffer_detection, daemon=True).start()
     if not os.environ.get("CLEAN_NO_BROWSER"):
         threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:7860")).start()
     uvicorn.run(app, host="127.0.0.1", port=7860, log_level="warning")

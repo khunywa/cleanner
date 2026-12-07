@@ -453,3 +453,53 @@ def test_bulle_degradee_pas_blanche():
     art, (fill, A, nb, zs) = M.classer_bulles(base, m)
     assert nb == 0 and len(zs) == 1 and not art.any()
 
+
+# ---------------- Detection sur GPU ----------------
+def test_affine_egale_batchnorm():
+    import torch
+    bn = torch.nn.BatchNorm2d(4).eval()
+    with torch.no_grad():
+        bn.weight.uniform_(0.5, 2); bn.bias.uniform_(-1, 1); bn.running_mean.uniform_(-1, 1); bn.running_var.uniform_(0.5, 2)
+    x = torch.randn(2, 4, 8, 8)
+    with torch.no_grad():
+        assert torch.allclose(bn(x), M._Affine(bn)(x), atol=1e-5)
+
+
+def _page_texte():
+    img = Image.new("RGB", (800, 1200), "white"); d = ImageDraw.Draw(img)
+    from PIL import ImageFont
+    try:
+        f = ImageFont.truetype("arialbd.ttf", 40)
+    except OSError:
+        f = ImageFont.load_default()
+    d.ellipse([100, 100, 700, 500], outline="black", width=6)
+    d.text((200, 230), "HELLO THERE,\nHOW ARE YOU?", fill="black", font=f)
+    return np.array(img)
+
+
+def _detect_avec_compteurs(base):
+    p = profil.Profil("t", "x"); profil.activer(p)
+    try:
+        m = M.detect_text(base)
+    finally:
+        profil.desactiver()
+    return m, p.fin().resume()["compteurs"]
+
+
+def test_detection_cpu_si_gpu_occupe():
+    with M.GPU_LOCK:   # une generation SDXL tient le GPU : la detection ne l'attend pas
+        _, c = _detect_avec_compteurs(_page_texte())
+    assert c.get("detection_cpu") == 1 and not M.GPU_LOCK.locked()
+
+
+@pytest.mark.skipif(not __import__("torch").cuda.is_available() or os.environ.get("CLEAN_DETECT_GPU") == "0", reason="pas de GPU")
+def test_detection_gpu_egale_cpu():
+    base = _page_texte()
+    M.DETECT_GPU = False
+    try:
+        mc, cc = _detect_avec_compteurs(base)
+    finally:
+        M.DETECT_GPU = True
+    mg, cg = _detect_avec_compteurs(base)
+    assert cc.get("detection_cpu") == 1 and cg.get("detection_gpu") == 1
+    assert mc.any() and np.array_equal(mc, mg) and not M.GPU_LOCK.locked()

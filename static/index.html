@@ -109,6 +109,11 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 .ztag{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:4px;background:#0f0f10;color:#ededed;font:500 11px/1 var(--mono);font-variant-numeric:tabular-nums;box-shadow:0 0 0 1px rgba(237,237,237,.16)}
 .zone .ztag{position:absolute;top:-24px;left:-2px}
 #cursor{position:fixed;pointer-events:none;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000a;transform:translate(-50%,-50%);display:none;z-index:10}
+#cursor span{display:none;position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);padding:0 6px;border-radius:4px;background:#0f0f10;color:#ededed;font:500 11px/20px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 0 0 1px rgba(237,237,237,.16)}
+#cursor.rs{background:rgba(255,77,109,.2)}
+#cursor.rs.erase{background:rgba(255,255,255,.12);border-style:dashed}
+#cursor.rs span{display:block}
+.stage.rs{cursor:none}
 .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:40px}
 .empty b{display:block;color:var(--text);font-size:16px;line-height:24px;margin-bottom:4px}
 .zcard{padding:16px;border-bottom:1px solid var(--line)}
@@ -212,7 +217,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       </div>
       <div class="range"><input type="range" id="size" min="4" max="150" value="28"><span id="sizeV">28 px</span></div>
       <div class="hint">Détecte, puis corrige : gomme ce qu'il faut garder, peins ce qui manque, contour compris. Le texte des bulles unies est rempli sans IA.</div>
-      <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span></div>
+      <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span><span><kbd>Alt</kbd> + molette zoom</span><span><kbd>Ctrl</kbd> + molette défilement horizontal</span><span>clic droit + glisser taille</span></div>
     </div>
 
     <div class="sec">
@@ -266,7 +271,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       <div class="hint">Écrit dans ton calque « Clean - … » (ou « Clean texte »). L'original est copié dans backup.</div></div>
   </section>
 </div>
-<div id="cursor"></div>
+<div id="cursor"><span></span></div>
 <div class="dropall" id="dropAll">Lâche les PSD pour les ouvrir</div>
 <div class="toast" id="toast"></div>
 <div class="big" id="big"><img alt=""></div>
@@ -380,14 +385,39 @@ async function openDoc(path){
 }
 
 // ---------- zoom ----------
-function setZoom(z){ if(!st.doc) return; st.zoom=Math.max(.1,Math.min(4,z)); const p=$('#page'); p.style.width=st.doc.w*st.zoom+'px'; drawZones() }
-function fit(){ const s=$('#stage'); setZoom(Math.min(1,(s.clientWidth-48)/st.doc.w)) }
-$('#zIn').onclick=()=>setZoom(st.zoom*1.25); $('#zOut').onclick=()=>setZoom(st.zoom/1.25); $('#zFit').onclick=fit;
-$('#stage').addEventListener('wheel',e=>{ if(e.ctrlKey){ e.preventDefault(); setZoom(st.zoom*(e.deltaY<0?1.1:1/1.1)) } },{passive:false});
+// Facon Photoshop : Alt+molette = zoom autour du curseur, Ctrl+molette = defilement horizontal,
+// molette seule = defilement vertical (natif, le plus fluide).
+const stage=$('#stage'), cursorEl=$('#cursor');
+function setZoom(z, at){  // at = [x,y] ecran : ce point de la page reste sous la souris ; sans at, le defilement ne bouge pas
+  if(!st.doc) return;
+  const p=$('#page'), old=st.zoom, r0=at&&p.getBoundingClientRect();
+  st.zoom=Math.max(.1,Math.min(8,z)); p.style.width=st.doc.w*st.zoom+'px'; drawZones(); sizeCursor();
+  if(!at) return;
+  const r1=p.getBoundingClientRect(), k=st.zoom/old;   // meme point du PSD : avant (r0) et apres (r1) le zoom
+  stage.scrollLeft+=r1.left+(at[0]-r0.left)*k-at[0];
+  stage.scrollTop +=r1.top +(at[1]-r0.top )*k-at[1];
+}
+function stageCenter(){ const r=stage.getBoundingClientRect(); return [r.left+r.width/2, r.top+r.height/2] }
+function fit(){ setZoom(Math.min(1,(stage.clientWidth-48)/st.doc.w)) }
+$('#zIn').onclick=()=>setZoom(st.zoom*1.25,stageCenter()); $('#zOut').onclick=()=>setZoom(st.zoom/1.25,stageCenter()); $('#zFit').onclick=fit;
+let wheelAcc=null;  // molette regroupee par image affichee : une seule mise en page par frame, meme sur les pages tres longues
+stage.addEventListener('wheel',e=>{
+  if(!e.altKey&&!e.ctrlKey) return;                 // molette seule : defilement natif du navigateur
+  e.preventDefault();                               // bloque le zoom du navigateur (Ctrl) et le menu (Alt)
+  const k=e.deltaMode===1?16:e.deltaMode===2?stage.clientHeight:1;
+  if(!wheelAcc){ wheelAcc={dz:0,dx:0,x:0,y:0}; requestAnimationFrame(applyWheel) }
+  if(e.altKey){ wheelAcc.dz+=e.deltaY*k; wheelAcc.x=e.clientX; wheelAcc.y=e.clientY }
+  else wheelAcc.dx+=(e.deltaY||e.deltaX)*k;
+},{passive:false});
+function applyWheel(){
+  const w=wheelAcc; wheelAcc=null;
+  if(w.dx) stage.scrollLeft+=w.dx;
+  if(w.dz) setZoom(st.zoom*Math.exp(-w.dz*.0015),[w.x,w.y]);   // ~ x1,16 par cran de molette, progressif au pave tactile
+}
 
 // ---------- masque ----------
 function setTool(t){ st.tool=t; $('#tBrush').classList.toggle('on',t==='brush'); $('#tErase').classList.toggle('on',t==='erase') }
-function setSize(v){ st.size=Math.max(4,Math.min(150,Math.round(v))); $('#size').value=st.size; $('#sizeV').textContent=st.size+' px' }
+function setSize(v){ st.size=Math.max(4,Math.min(150,Math.round(v))); $('#size').value=st.size; $('#sizeV').textContent=st.size+' px'; sizeCursor() }
 $('#tBrush').onclick=()=>setTool('brush'); $('#tErase').onclick=()=>setTool('erase');
 $('#size').oninput=e=>setSize(+e.target.value);
 $('#undo').onclick=()=>{ st.strokes.pop(); redrawMask() };
@@ -442,13 +472,29 @@ mask.addEventListener('pointerdown',e=>{
   if(e.button!==0) return; try{ mask.setPointerCapture(e.pointerId) }catch(_){}
   cur={tool:st.tool,size:st.size,pts:[pos(e)]}; st.strokes.push(cur); drawSeg(cur,cur.pts[0],cur.pts[0]);
 });
+function showCursor(x,y){ cursorEl.style.display='block'; cursorEl.style.left=x+'px'; cursorEl.style.top=y+'px'; sizeCursor() }
+function sizeCursor(){ cursorEl.style.width=cursorEl.style.height=st.size*st.zoom+'px'; cursorEl.firstChild.textContent=st.size+' px' }
 mask.addEventListener('pointermove',e=>{
-  const c=$('#cursor'); c.style.display='block'; c.style.left=e.clientX+'px'; c.style.top=e.clientY+'px';
-  c.style.width=c.style.height=st.size*st.zoom+'px';
+  if(rs) return; showCursor(e.clientX,e.clientY);
   if(!cur) return; const p=pos(e); drawSeg(cur,cur.pts[cur.pts.length-1],p); cur.pts.push(p);
 });
 mask.addEventListener('pointerup',()=>cur=null);
-mask.addEventListener('pointerleave',()=>{ $('#cursor').style.display='none' });
+mask.addEventListener('pointerleave',()=>{ if(!rs) cursorEl.style.display='none' });
+// Clic droit maintenu + glisser horizontalement : taille du pinceau / de la gomme (le bord du cercle suit la souris).
+// Un 2e bouton presse pendant un trait ne declenche pas de pointerdown : peinture et reglage ne se melangent pas.
+let rs=null;
+stage.addEventListener('contextmenu',e=>e.preventDefault());
+stage.addEventListener('pointerdown',e=>{
+  if(e.button!==2||!st.doc||cur) return;
+  e.preventDefault(); try{ stage.setPointerCapture(e.pointerId) }catch(_){}
+  rs={x0:e.clientX, s0:st.size};
+  cursorEl.classList.add('rs'); cursorEl.classList.toggle('erase',st.tool==='erase'); stage.classList.add('rs');
+  showCursor(e.clientX,e.clientY);
+});
+stage.addEventListener('pointermove',e=>{ if(rs) setSize(rs.s0+2*(e.clientX-rs.x0)/st.zoom) });
+function endResize(){ if(!rs) return; rs=null; cursorEl.classList.remove('rs','erase'); stage.classList.remove('rs'); cursorEl.style.display='none' }
+stage.addEventListener('pointerup',e=>{ if(e.button===2) endResize() });
+stage.addEventListener('lostpointercapture',endResize);
 function maskEmpty(){ return canvasEmpty(mctx) }
 function toggleMask(){ st.showMask=!st.showMask; mask.style.opacity=st.showMask?.5:0 }
 
@@ -708,7 +754,9 @@ $('#perfBtn').onclick=()=>{ $('#perf').classList.toggle('on'); refreshPerf() };
 $('#perfClose').onclick=()=>$('#perf').classList.remove('on');
 
 // ---------- clavier ----------
+document.addEventListener('keyup',e=>{ if(e.key==='Alt') e.preventDefault() });  // Alt relache n'ouvre pas le menu du navigateur
 document.addEventListener('keydown',e=>{
+  if(e.key==='Alt'){ e.preventDefault(); return }
   if(e.target.matches('input,textarea')) return;
   if(e.key==='b'||e.key==='B') setTool('brush');
   else if(e.key==='e'||e.key==='E') setTool('erase');

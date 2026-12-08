@@ -503,3 +503,60 @@ def test_detection_gpu_egale_cpu():
     mg, cg = _detect_avec_compteurs(base)
     assert cc.get("detection_cpu") == 1 and cg.get("detection_gpu") == 1
     assert mc.any() and np.array_equal(mc, mg) and not M.GPU_LOCK.locked()
+
+
+# ---------------- Ecriture dans le calque "Clean - Unywa" ----------------
+def _infos_calques(p):
+    from psd_tools.constants import Tag
+    return [(l.name, l.layer_id, l.visible, l.opacity, l.tagged_blocks.get_data(Tag.SHEET_COLOR_SETTING),
+             l.tagged_blocks.get_data(Tag.PROTECTED_SETTING)) for l in PSDImage.open(p)]
+
+
+@pytest.mark.skipif(not os.path.exists(VRAI_PSD), reason="jeu de test bench/data absent")
+def test_ecrit_dans_clean_unywa(tmp_path):
+    import shutil
+    p = str(tmp_path / "p.psd"); shutil.copy(VRAI_PSD, p)
+    avant = _infos_calques(p)
+    psd0 = PSDImage.open(p)
+    ref = np.array(psd0.composite().convert("RGB"))
+    orig0 = np.array(psd0[0].composite(viewport=psd0[0].bbox, layer_filter=lambda x: True).convert("RGBA"))
+    one = np.ones((50, 50), np.float32)
+    M.apply_patches(p, [(100, 1000, np.full((50, 50, 3), (255, 0, 0), np.float32), one)])
+    assert _infos_calques(p) == avant                      # aucun calque ajoute ; nom, ID, couleur, verrous gardes
+    psd = PSDImage.open(p)
+    c = np.array(psd.composite(force=True).convert("RGB"))
+    assert (c[1000:1050, 100:150] == [255, 0, 0]).all()
+    hors = np.ones(c.shape[:2], bool); hors[1000:1050, 100:150] = False
+    assert np.abs(c.astype(int) - ref.astype(int)).max(2)[hors].max() == 0      # reste de la page intact
+    cible = [l for l in psd if l.name == "Clean - Unywa"][0]
+    px = np.array(cible.topil().convert("RGBA"))
+    assert (px[1000:1050, 100:150, :3] == [255, 0, 0]).all()                    # le resultat est DANS le calque vert
+    orig = np.array(psd[0].composite(viewport=psd[0].bbox, layer_filter=lambda x: True).convert("RGBA"))
+    assert np.array_equal(orig, orig0)                                         # "Origine" jamais modifie
+
+
+@pytest.mark.skipif(not os.path.exists(VRAI_PSD), reason="jeu de test bench/data absent")
+def test_ancien_clean_texte_fusionne(tmp_path):
+    """Un 'Clean texte' d'une version precedente est fusionne dans 'Clean - Unywa' puis supprime."""
+    import shutil
+    p = str(tmp_path / "p.psd"); shutil.copy(VRAI_PSD, p)
+    psd = PSDImage.open(p)
+    img = Image.new("RGBA", psd.size, (0, 0, 0, 0)); ImageDraw.Draw(img).rectangle([300, 2000, 349, 2049], fill=(0, 255, 0, 255))
+    psd.append(PixelLayer.frompil(img, psd, "Clean texte", 0, 0)); psd.save(p)
+    vu = np.array(PSDImage.open(p).composite(force=True).convert("RGB"))
+    one = np.ones((50, 50), np.float32)
+    M.apply_patches(p, [(100, 1000, np.full((50, 50, 3), (255, 0, 0), np.float32), one)])
+    psd = PSDImage.open(p)
+    assert [l.name for l in psd] == ["Origine", "Clean - Unywa"]
+    c = np.array(psd.composite(force=True).convert("RGB"))
+    assert (c[2000:2050, 300:350] == [0, 255, 0]).all() and (c[1000:1050, 100:150] == [255, 0, 0]).all()
+    hors = np.ones(c.shape[:2], bool); hors[1000:1050, 100:150] = False
+    assert np.abs(c.astype(int) - vu.astype(int)).max(2)[hors].max() == 0
+
+
+def test_calque_cible_ignore_les_calques_speciaux(tmp_path):
+    p = make_psd(str(tmp_path / "a.psd"), calques=("Origine", "Clean texte", "masque"))
+    assert M.calque_cible(PSDImage.open(p)) is None
+    psd = PSDImage.open(make_psd(str(tmp_path / "b.psd")))
+    c = psd[1]; c.opacity = 128
+    assert M.calque_cible(psd) is None                       # opacite reduite : on ne touche pas, calque a part

@@ -2,7 +2,7 @@
 
   1. Dans Photoshop, cree un calque nomme "masque" et peins par-dessus chaque texte a effacer.
   2. nettoyer.bat page01.psd page02.psd [--qualite rapide|normal|max] [--prompt "..."]
-     -> planches de comparaison dans "variantes/", variante 1 mise dans le calque "Clean texte".
+     -> planches de comparaison dans "variantes/", variante 1 ecrite dans le calque "Clean - ..." (sinon "Clean texte").
   3. nettoyer.bat page01.psd --appliquer 3   (applique une autre variante)
   --auto : detecte tout le texte tout seul (pas besoin de calque "masque").
   Le texte dans une bulle unie est rempli directement de la couleur de la bulle, sans IA.

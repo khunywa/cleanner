@@ -1,6 +1,7 @@
 """Tests rapides (sans GPU) du moteur, du profiler et de l'API.
 Lancer :  %USERPROFILE%\\sdenv\\.venv\\Scripts\\python.exe -m pytest tests -q
 Ils travaillent uniquement sur des PSD synthetiques crees dans un dossier temporaire."""
+import shutil
 import json, os, sys
 import numpy as np
 import pytest
@@ -80,11 +81,12 @@ def test_apply_patches_preserve_calques(tmp_path):
         assert np.array_equal(np.array(l.topil()), ref)          # calques d'origine intacts
     comp = np.array(apres.composite(force=True).convert("RGB"))
     assert (comp[40:90, 30:90] == [255, 0, 0]).all()
-    assert os.path.exists(tmp_path / "backup" / "page.psd")      # copie de l'original
+    assert not os.path.exists(tmp_path / "backup")               # pas de backup par defaut
 
 
 def test_apply_patches_cumule(tmp_path):
     p = make_psd(str(tmp_path / "page.psd"))
+    orig = str(tmp_path / "orig.psd"); shutil.copy2(p, orig)
     M.apply_patches(p, [(10, 10, np.full((20, 20, 3), (0, 255, 0), np.float32), np.ones((20, 20), np.float32))])
     M.apply_patches(p, [(200, 300, np.full((20, 20, 3), (0, 0, 255), np.float32), np.ones((20, 20), np.float32))])
     psd = PSDImage.open(p)
@@ -92,7 +94,7 @@ def test_apply_patches_cumule(tmp_path):
     comp = np.array(psd.composite(force=True).convert("RGB"))
     assert (comp[10:30, 10:30] == [0, 255, 0]).all() and (comp[300:320, 200:220] == [0, 0, 255]).all()
     # regression : entre les deux patchs, la page d'origine doit rester visible (pas de noir)
-    ref = np.array(PSDImage.open(str(tmp_path / "backup" / "page.psd")).composite(force=True).convert("RGB"))
+    ref = np.array(PSDImage.open(orig).composite(force=True).convert("RGB"))
     hors = np.ones(comp.shape[:2], bool); hors[10:30, 10:30] = False; hors[300:320, 200:220] = False
     assert np.abs(comp.astype(int) - ref.astype(int)).max(2)[hors].max() <= 2
 

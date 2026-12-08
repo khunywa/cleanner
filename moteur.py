@@ -37,6 +37,7 @@ DETECTOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "c
 TAGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "tags")
 
 
+BACKUP = os.environ.get("CLEAN_BACKUP") == "1"                 # CLEAN_BACKUP=1 : copie l'original dans backup/ avant d'ecrire
 DETECT_GPU = os.environ.get("CLEAN_DETECT_GPU", "1") != "0"   # CLEAN_DETECT_GPU=0 : toujours sur le CPU
 _det_gpu = None   # None = pas encore charge ; False = indisponible (on reste sur le CPU)
 _DET_GPU_LOCK = threading.Lock()   # un seul chargement (prechauffage et 1re detection simultanes)
@@ -772,7 +773,7 @@ def apply_patches(path, patches):
     """patches : [(x0, y0, rgb_ia (cote x cote x 3), alpha (cote x cote, 0..1))].
     Ecrit dans le calque de nettoyage de l'utilisateur ("Clean - Unywa") s'il existe, en y fusionnant
     aussi un ancien calque 'Clean texte' ; sinon dans le calque 'Clean texte' (cree s'il n'existe pas).
-    Sauvegarde l'original dans backup/."""
+    Pas de copie de l'original (sauf CLEAN_BACKUP=1)."""
     with etape("ecriture_psd"):
         return _apply_patches(path, patches)
 
@@ -824,7 +825,8 @@ def _ecrire_dans_cible(psd, path, cible, old, patches, W, H):
 
 
 def _apply_patches(path, patches):
-    backup(path)
+    if BACKUP:
+        backup(path)
     psd = PSDImage.open(path)
     W, H = psd.size
     rgb = np.zeros((H, W, 3), np.float32); A = np.zeros((H, W), np.float32)

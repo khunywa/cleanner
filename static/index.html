@@ -724,7 +724,7 @@ document.addEventListener('keydown',e=>{
 $('#ls').onclick=listDir; $('#dir').onkeydown=e=>{ if(e.key==='Enter') listDir() };
 const q=store.get('q'); if(q){ const r=document.querySelector(`input[name=q][value=${q}]`); if(r) r.checked=true }
 api('/api/info').then(i=>$('#gpu').textContent=i.gpu||'GPU non détecté').catch(()=>{});
-const d=store.get('dir'); if(d){ $('#dir').value=d; listDir() }
+const d=store.get('dir'); if(d) $('#dir').value=d;  // liste vide au lancement : le dossier n'est rouvert que sur OK
 </script>
 </body>
 </html>

@@ -1,8 +1,6 @@
 # Clean SDXL
 
-Version allégée de cleanner, centrée sur la génération. Tu peins une zone d'une page PSD, SDXL Inpainting la redessine en plusieurs versions, tu choisis la meilleure et elle est écrite dans un calque du PSD.
-
-Il n'y a ni détection de texte, ni détection de tags, ni remplissage des bulles blanches : tout ce qui est peint passe par SDXL.
+Une application locale pour redessiner des zones de pages PSD (webtoon, manhwa) avec SDXL. Tu peins une zone d'une page PSD, SDXL Inpainting la redessine en plusieurs versions, tu choisis la meilleure et elle est écrite dans un calque du PSD.
 
 Tout tourne sur ta machine : aucune image ne quitte ton PC.
 

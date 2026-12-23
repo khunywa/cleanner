@@ -5,7 +5,7 @@ from PIL import Image
 import profil
 from profil import etape
 from . import modeles
-from .zones import prepare_zone
+from .remplissage import prepare_zone
 
 
 NEG = ("text, letters, words, typography, watermark, logo, signature, speech bubble, "

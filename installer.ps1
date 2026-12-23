@@ -1,10 +1,10 @@
-﻿# Installation de Clean Texte : environnement Python, PyTorch pour la carte graphique, dépendances.
+﻿# Installation de Clean Texte : environnement Python, PyTorch pour la carte graphique, dépendances, modèle de détection.
 # Lancé par installer.bat. Peut être relancé sans risque : ce qui est déjà en place est gardé.
 #
 #   installer.bat                      détection automatique de la carte
 #   installer.bat -Torch cuda          force PyTorch CUDA (NVIDIA)
 #   installer.bat -Torch gfx110X-all   force PyTorch ROCm pour une famille AMD (gfx120X-all, gfx110X-all, gfx103X-all...)
-#   installer.bat -Torch cpu           PyTorch sans carte graphique (SDXL ne marchera pas : utile seulement pour les tests)
+#   installer.bat -Torch cpu           PyTorch sans carte graphique (seuls les modes sans SDXL seront utilisables)
 #   installer.bat -Venv D:\envs\clean  environnement Python à cet endroit
 #   installer.bat -ReinstallerTorch    réinstalle PyTorch même s'il est déjà là
 param(
@@ -14,6 +14,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Projet = $PSScriptRoot
+$DetecteurUrl = "https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/comictextdetector.pt.onnx"
+$DetecteurSha = "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f"
 
 function Etape($t) { Write-Host ""; Write-Host "== $t" -ForegroundColor Cyan }
 function Echec($t) { Write-Host ""; Write-Host "ERREUR : $t" -ForegroundColor Red; exit 1 }
@@ -83,7 +85,8 @@ switch -Regex ($Torch) {
     default  { Echec "valeur de -Torch inconnue : $Torch (auto, cuda, cpu ou une famille AMD comme gfx120X-all)" }
 }
 if ($Torch -eq "cpu") {
-    Write-Host "Aucune carte NVIDIA ou AMD Radeon RX 6000 à 9000 reconnue : PyTorch sans GPU. SDXL demande une carte graphique." -ForegroundColor Yellow
+    Write-Host "Aucune carte NVIDIA ou AMD Radeon RX 6000 à 9000 reconnue : PyTorch sans GPU." -ForegroundColor Yellow
+    Write-Host "Les modes Bulles blanches et fonds simples marchent ; SDXL (Rapide/Normal/Max) demande une carte graphique."
     Write-Host "Si ta carte est prise en charge, relance avec -Torch cuda ou -Torch <famille AMD>."
 }
 if ((Essai $Py @("-c", "import torch")) -and -not $ReinstallerTorch) {
@@ -97,9 +100,25 @@ if ((Essai $Py @("-c", "import torch")) -and -not $ReinstallerTorch) {
 # ---------- 3. autres dépendances ----------
 Etape "Dépendances"
 Pip @("-r", (Join-Path $Projet "requirements.txt"))
-Pip @("--no-deps", "simple-lama-inpainting")
+Pip @("--no-deps", "simple-lama-inpainting", "onnx2torch")
 
-# ---------- 4. vérification ----------
+# ---------- 4. modèle de détection ----------
+Etape "Modèle de détection du texte"
+$det = Join-Path $Projet "models\comictextdetector.pt.onnx"
+function HashOk { (Test-Path $det) -and ((Get-FileHash $det -Algorithm SHA256).Hash.ToLower() -eq $DetecteurSha) }
+if (HashOk) {
+    Write-Host "Déjà présent : $det"
+} else {
+    Write-Host "Téléchargement de comictextdetector.pt.onnx (95 Mo)…"
+    $tmp = "$det.part"
+    $ProgressPreference = "SilentlyContinue"   # la barre de progression de PowerShell 5 ralentit fortement le téléchargement
+    Invoke-WebRequest -Uri $DetecteurUrl -OutFile $tmp -UseBasicParsing
+    Move-Item -Force $tmp $det
+    if (-not (HashOk)) { Remove-Item $det; Echec "le fichier téléchargé n'a pas l'empreinte attendue ; réessaie plus tard." }
+    Write-Host "OK"
+}
+
+# ---------- 5. vérification ----------
 Etape "Vérification"
 Push-Location $Projet
 try {
@@ -108,4 +127,4 @@ try {
 
 Write-Host ""
 Write-Host "Installation terminée." -ForegroundColor Green
-Write-Host "Lance l'app avec lancer_app.bat. Au premier usage, SDXL Inpainting (~7 Go), LaMa et le tagger du décor se téléchargent tout seuls."
+Write-Host "Lance l'app avec lancer_app.bat. Au premier usage, SDXL Inpainting (~7 Go), LaMa et Florence-2 se téléchargent tout seuls."

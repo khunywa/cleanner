@@ -20,7 +20,8 @@ _hist_lock = threading.Lock()
 
 # ordre d'affichage et libelles des etapes
 ETAPES = [
-    ("chargement_modeles", "Chargement des modèles"), ("lecture_psd", "Lecture PSD"),
+    ("chargement_modeles", "Chargement des modèles"), ("lecture_psd", "Lecture PSD"), ("detection", "Détection (réseau)"), ("ocr", "OCR"),
+    ("tags", "Tags"), ("masques", "Construction des masques"), ("classification", "Classification des zones"),
     ("lama", "LaMa"), ("crops", "Préparation des crops"), ("legende", "Description du décor"), ("attente_cpu", "Attente de la préparation CPU"), ("sdxl_preparation", "SDXL : préparation / latents"),
     ("sdxl", "SDXL : débruitage"), ("vae_decode", "VAE decode"), ("fusion", "Fusion avec l'image"),
     ("ecriture_psd", "Écriture PSD"),
@@ -118,7 +119,7 @@ class Profil:
     def resume(self):
         total = self.total if self.total is not None else time.perf_counter() - self._t0
         c = dict(self.compteurs)
-        nz = c.get("zones_sdxl", 0)
+        nz = c.get("zones_sdxl", 0) + c.get("zones_lama_seul", 0) + c.get("bulles_unies", 0)
         var = self.variantes
         return {
             "type": self.type, "page": self.page, "info": self.info,

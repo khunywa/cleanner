@@ -2,7 +2,7 @@
 import glob, os, tempfile
 import pytest
 import app
-from test_file_et_decor import client, _faux_modeles, _psd_bulle   # noqa: F401
+from test_file_et_decor import client, _psd_bulle   # noqa: F401
 
 
 @pytest.fixture
@@ -37,14 +37,13 @@ def test_resultat_non_recupere_garde(depot):
     assert fermer(c, p) == 1
 
 
-def test_appliquer_marque_le_resultat(depot, monkeypatch):
-    _faux_modeles(monkeypatch, [])
+def test_appliquer_marque_le_resultat(depot):
     c, deposer = depot
     p = deposer()
     m = app.np.zeros((600, 400), app.np.uint8); m[195:235, 95:305] = 255
-    jid = app.creer_job(p, m, "rapide", fil=False)
+    jid = app.creer_job(p, m, "bulles", fil=False)
     assert app.JOBS[jid]["state"] == "fini", app.JOBS[jid]
-    app.appliquer_job(jid, {"0": 1})
+    app.appliquer_job(jid, {"bulles": 1})
     assert fermer(c, p) == 0
     c.get("/api/download", params={"path": p})
     assert fermer(c, p) == 1

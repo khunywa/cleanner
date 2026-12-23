@@ -1,21 +1,33 @@
-# Clean SDXL
+# cleanner
 
-Une application locale pour redessiner des zones de pages PSD (webtoon, manhwa) avec SDXL. Tu peins une zone d'une page PSD, SDXL Inpainting la redessine en plusieurs versions, tu choisis la meilleure et elle est écrite dans un calque du PSD.
+Une application locale pour effacer le texte des pages de webtoon et de manhwa au format PSD. Elle détecte les bulles, les tags de sites et les SFX, remplit les zones effacées, puis écrit le résultat dans un calque du PSD sans toucher aux autres.
 
 Tout tourne sur ta machine : aucune image ne quitte ton PC.
 
 ## Ce que fait l'app
 
-- **Masque** : peint au pinceau dans l'app, ou chargé depuis un calque `masque` du PSD.
-- **Génération SDXL** : plusieurs versions par zone, et un bouton *+ 6 versions* pour en ajouter. LaMa efface d'abord le texte de la zone pour donner un point de départ propre à SDXL ; son résultat n'est jamais utilisé seul.
-- **Décor automatique** : si tu ne décris pas le décor, un tagger d'anime reconnaît ce qu'il y a autour de chaque zone (ciel, nuages, flammes…) et l'ajoute au prompt. Les personnages ne sont jamais décrits.
-- **Écriture dans le PSD** : dans ton calque `Clean - …` s'il existe, sinon dans un calque `Clean texte`. Les autres calques ne sont pas modifiés.
-- **Chapitre entier et file d'attente** : seules les pages qui ont un masque sont générées.
+- **Détection automatique**
+  - Texte des bulles (comic-text-detector + RapidOCR).
+  - Tags et filigranes de sites (à partir des images de `models/tags/`).
+  - SFX, en option.
+- **Masque modifiable** : tu corriges la détection au pinceau ou à la gomme avant de générer.
+- **Trois façons de remplir**
+  - Bulle unie : remplie directement de la couleur de la bulle, en quelques secondes, sans IA.
+  - Fond simple : LaMa, sur le CPU.
+  - Fond dessiné : SDXL Inpainting, sur le GPU. Plusieurs versions sont générées par zone et tu choisis la meilleure.
+- **Décor automatique** : si tu ne décris pas le décor, un tagger d'anime reconnaît ce qu'il y a autour de chaque zone (ciel, nuages, flammes, lignes de vitesse…) et l'ajoute au prompt de SDXL. Les personnages ne sont jamais décrits.
+- **Écriture dans le PSD**
+  - Le résultat va dans ton calque `Clean - …` s'il existe, sinon dans un calque `Clean texte`.
+  - Les autres calques, leurs masques et leurs réglages ne sont pas modifiés.
+- **Chapitre entier** : détecter, nettoyer et appliquer toutes les pages d'une liste, puis tout télécharger en `.zip`.
+- **File d'attente** : le serveur traite des chapitres entiers l'un après l'autre, onglet fermé (la nuit, par exemple), puis affiche une notification Windows.
+- **Textes protégés** : une liste de textes à ne jamais effacer (titres, logos, crédits), dans `models/ne_pas_effacer.txt`. Le texte coréen n'est pas effacé, sauf si SFX est coché.
 
 ## Niveaux de qualité
 
 | Niveau | Versions par zone | Temps indicatif | Remarque |
 |---|---|---|---|
+| Bulles blanches | – | quelques secondes par page | remplit seulement les bulles blanches unies, sans IA |
 | Rapide | 2 | ≈ 35 s par zone | |
 | Normal | 4 | ≈ 1 min par zone | réglage par défaut |
 | Max | 6 | ≈ 2 min 40 par zone | avec une passe de finition |
@@ -30,14 +42,15 @@ Lance **`installer.bat`**. Il :
 
 1. crée l'environnement Python dans `.venv` (ou réutilise `%USERPROFILE%\sdenv\.venv` s'il existe). Avec [uv](https://docs.astral.sh/uv/), Python 3.12 est téléchargé au besoin ; sinon il faut Python 3.12 installé ;
 2. installe PyTorch pour ta carte : CUDA pour NVIDIA, ROCm pour les Radeon RX 6000 à 9000 (dépôt d'AMD), sinon la version CPU ;
-3. installe les autres dépendances (`requirements.txt`).
+3. installe les autres dépendances (`requirements.txt`) ;
+4. télécharge le modèle de détection `comictextdetector.pt.onnx` dans `models/` et vérifie son empreinte.
 
 Tu peux le relancer sans risque : ce qui est déjà en place est gardé. Options :
 
 ```powershell
 installer.bat -Torch cuda          # force PyTorch CUDA
 installer.bat -Torch gfx110X-all   # force une famille AMD (gfx120X-all, gfx110X-all, gfx103X-all…)
-installer.bat -Torch cpu           # sans carte graphique : SDXL ne marchera pas, utile pour les tests
+installer.bat -Torch cpu           # sans carte graphique : seuls les modes sans SDXL marchent
 installer.bat -Venv D:\envs\clean  # environnement ailleurs
 installer.bat -ReinstallerTorch    # remplace le PyTorch installé
 ```
@@ -50,20 +63,20 @@ Au premier usage, SDXL Inpainting (`diffusers/stable-diffusion-xl-1.0-inpainting
 python -m venv .venv
 .venv\Scripts\python -m pip install torch torchvision --index-url <dépôt PyTorch de ta carte>
 .venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m pip install --no-deps simple-lama-inpainting
+.venv\Scripts\python -m pip install --no-deps simple-lama-inpainting onnx2torch
 ```
 
-`--no-deps` est nécessaire : `simple-lama-inpainting` réclame d'anciennes versions de numpy et pillow.
+`--no-deps` est nécessaire : `simple-lama-inpainting` réclame d'anciennes versions de numpy et pillow, et `onnx2torch` remplacerait PyTorch. Place ensuite [`comictextdetector.pt.onnx`](https://github.com/zyddnys/manga-image-translator/releases/download/beta-0.3/comictextdetector.pt.onnx) dans `models/`.
 
 Les scripts `.bat` cherchent Python dans `.venv`, puis dans `%USERPROFILE%\sdenv\.venv`. La variable `CLEAN_PYTHON` permet d'en indiquer un autre.
 </details>
 
 ## Utilisation
 
-Lance `lancer_app.bat`. L'app s'ouvre dans le navigateur sur http://127.0.0.1:7861 ; laisse la fenêtre de commande ouverte tant que tu l'utilises.
+Lance `lancer_app.bat`. L'app s'ouvre dans le navigateur sur http://127.0.0.1:7860 ; laisse la fenêtre de commande ouverte tant que tu l'utilises.
 
 1. **Fichiers** : glisse tes PSD dans la fenêtre, ou indique un dossier.
-2. **Masque** : peins au pinceau ce que SDXL doit refaire, contour des lettres compris ; corrige à la gomme.
+2. **Masque** : clique sur *Détecter automatiquement*, puis corrige au pinceau ce qui manque et à la gomme ce qu'il faut garder.
 3. **Qualité** : choisis un niveau.
 4. **Décor** (facultatif) : décris en anglais ce qu'il y a derrière le texte. Ça évite que l'IA invente des personnages. Si tu le laisses vide, le décor de chaque zone est décrit automatiquement (case cochée par défaut). Ce qui a été reconnu s'affiche au-dessus des versions de la zone.
 5. **Générer**, puis choisis une version par zone dans le panneau de droite (*Original* garde la zone telle quelle).
@@ -75,8 +88,8 @@ Tu peux aussi renseigner un *dossier où enregistrer* pour que chaque page termi
 
 Pour traiter un ou plusieurs chapitres sans rester devant l'écran :
 
-1. Mets les pages du chapitre dans la liste et peins leurs masques. Les pages sans masque sont ignorées.
-2. Choisis la qualité et le décor, puis *Mettre en file d'attente…*. Deux modes :
+1. Mets les pages du chapitre dans la liste. Tu peux détecter et corriger les masques d'abord : les masques déjà faits sont gardés, les autres pages seront détectées.
+2. Choisis la qualité, le décor et les options de détection, puis *Mettre en file d'attente…*. Deux modes :
    - **Préparer les versions** : rien n'est écrit. Le lendemain, *Ouvrir les pages* recharge le chapitre avec ses versions, et tu choisis comme d'habitude.
    - **Appliquer directement la version 1** : chaque page est écrite dans son PSD, puis copiée dans le *dossier où enregistrer* s'il est rempli.
 3. Tu peux fermer l'onglet, mais laisse la fenêtre de commande ouverte. À la fin de chaque chapitre, une notification Windows s'affiche.
@@ -98,11 +111,12 @@ Le bouton **File** du haut montre l'avancement page par page. Il permet aussi d'
 
 ### En ligne de commande
 
-Sans interface : crée dans Photoshop un calque nommé `masque` et peins sur les textes à effacer.
+Sans interface : crée dans Photoshop un calque nommé `masque` et peins sur les textes à effacer, ou utilise `--auto`.
 
 ```powershell
 nettoyer.bat page01.psd page02.psd --qualite normal
-nettoyer.bat page01.psd --decor-auto
+nettoyer.bat page01.psd --auto --sfx
+nettoyer.bat page01.psd --auto --decor-auto
 nettoyer.bat page01.psd --appliquer 3
 ```
 
@@ -117,6 +131,7 @@ Ces réglages se font par variables d'environnement, à définir avant de lancer
 
 | Variable | Effet |
 |---|---|
+| `CLEAN_DETECT_GPU=0` | fait toujours la détection sur le CPU (par défaut, le GPU est utilisé quand il est libre) |
 | `CLEAN_CACHE_PAGES=N` | nombre de pages gardées en mémoire (par défaut entre 3 et 12, selon la RAM) |
 | `CLEAN_NO_BROWSER=1` | n'ouvre pas le navigateur au démarrage |
 | `CLEAN_NOTIF=0` | pas de notification Windows à la fin d'un chapitre de la file d'attente |
@@ -124,7 +139,7 @@ Ces réglages se font par variables d'environnement, à définir avant de lancer
 | `CLEAN_TAGGER=…` | modèle du décor automatique, sur Hugging Face (par défaut `SmilingWolf/wd-eva02-large-tagger-v3` ; `SmilingWolf/wd-swinv2-tagger-v3` est 3 fois plus léger, mais moins précis) |
 | `CLEAN_PYTHON=…` | Python utilisé par les scripts `.bat` |
 
-Le bouton **Perf** de l'app détaille le temps passé à chaque étape (lecture du PSD, LaMa, SDXL…) et la mémoire utilisée.
+Le bouton **Perf** de l'app détaille le temps passé à chaque étape (lecture du PSD, détection, LaMa, SDXL…) et la mémoire utilisée.
 
 ## Structure
 
@@ -133,15 +148,19 @@ app.py               serveur web local (FastAPI)
 file_attente.py      file d'attente des chapitres (ordre, état, reprise, notification)
 moteur/              moteur, utilisé par l'app et la ligne de commande (import moteur as M)
   modeles.py           chargement des modèles et verrou du GPU
-  zones.py             découpage du masque en zones, préparation par LaMa
+  detection.py         texte des bulles et titres (détecteur + OCR), liste « ne jamais effacer »
+  tags.py              tags et filigranes de sites
+  remplissage.py       bulles unies, fonds simples (LaMa, interpolation), découpage en zones
   generation.py        versions SDXL par zone
   legende.py           description automatique du décor
   psd.py               lecture et écriture des PSD
 profil.py            mesure du temps et de la mémoire par étape
 clean_texte.py       version en ligne de commande
 static/index.html    interface
+models/              modèle de détection, images des tags, liste « ne jamais effacer »
 installer.bat/.ps1   installation ; requirements.txt : dépendances hors PyTorch
 tests/               tests
+bench/               scripts de benchmark (sur un jeu de pages de test dédié)
 ```
 
 ## Tests
@@ -150,4 +169,4 @@ tests/               tests
 python -m pytest tests -q
 ```
 
-Les tests sur un vrai PSD utilisent `bench/data/ranker_11.psd`, qui n'est pas inclus dans le dépôt : sans ce fichier, ils sont ignorés.
+Sans carte graphique, le test du détecteur sur GPU est ignoré. Les tests sur un vrai PSD utilisent `bench/data/ranker_11.psd`, qui n'est pas inclus dans le dépôt : sans ce fichier, ils sont ignorés aussi.

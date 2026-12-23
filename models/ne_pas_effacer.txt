@@ -1,0 +1,7 @@
+# Textes a ne jamais effacer (un par ligne) : titres de serie, logos dans le decor, credits...
+# Un bloc est garde s'il ne contient QUE ce texte (ou un morceau) : un dialogue qui le cite est quand meme efface.
+RANKER'S RETURN
+Crescent Moon
+The Indomitable Martial King
+REDICE STUDIO
+EXTEN STUDIO

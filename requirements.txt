@@ -1,10 +1,10 @@
-# Dependances de Clean SDXL, hors PyTorch.
+# Dependances de Clean Texte, hors PyTorch.
 # PyTorch s'installe a part, selon la carte graphique : installer.bat s'en charge (ROCm pour AMD, CUDA pour NVIDIA).
 # Versions minimales : celles avec lesquelles l'app est testee (Windows 11, Python 3.12).
-# Un paquet s'installe a part, SANS ses dependances (installer.bat le fait) :
-#   pip install --no-deps simple-lama-inpainting
+# Deux paquets s'installent a part, SANS leurs dependances (installer.bat le fait) :
+#   pip install --no-deps simple-lama-inpainting onnx2torch
 # simple-lama-inpainting exige numpy<2 et pillow<10 (contraintes perimees : il marche avec les versions
-# actuelles).
+# actuelles) et onnx2torch remplacerait le PyTorch de la carte graphique.
 
 fastapi>=0.115
 uvicorn>=0.30
@@ -15,7 +15,9 @@ pillow>=11.0
 scipy>=1.14
 psutil>=6.0
 opencv-python>=4.10
+onnx>=1.17
 onnxruntime>=1.20
+rapidocr-onnxruntime>=1.4
 diffusers>=0.32
 huggingface-hub>=0.25       # telechargement du tagger (description automatique du decor)
 transformers>=4.45

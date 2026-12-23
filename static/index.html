@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clean SDXL</title>
+<title>Clean Texte</title>
 <style>
 :root{
   --bg:#0f0f10; --panel:#141415; --panel2:#19191b; --raise:#232325;
@@ -70,6 +70,7 @@ details.more{margin-top:8px}
 details.more summary{cursor:pointer;color:var(--muted);font-size:12px;line-height:20px}
 details.more summary:hover{color:var(--text2)}
 details.more>.row,details.more>textarea,details.more>button{margin-top:8px}
+#ignore{min-height:112px;font-size:12px;line-height:16px}
 .opts{display:flex;gap:8px 16px;flex-wrap:wrap;margin-top:12px}
 .opts label{display:flex;gap:8px;align-items:center;cursor:pointer}
 .opts input,.q input,.check input{width:auto;margin:0;accent-color:var(--accent)}
@@ -105,6 +106,10 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 .page img{position:relative;height:auto;user-select:none;-webkit-user-drag:none}
 #mask{opacity:.5;cursor:none;touch-action:none}
 .zone{position:absolute;border:1.5px dashed #0f0f10;box-shadow:0 0 0 1px rgba(255,255,255,.6);border-radius:4px;pointer-events:none}
+.zactions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.zactions button{font-size:12px;margin-bottom:8px;color:var(--accent2);border-color:var(--accent)}
+.zone.simple{border-color:#4fb683}
+.zone.simple .ztag{color:#4fb683}
 .ztag{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:4px;background:#0f0f10;color:#ededed;font:500 11px/1 var(--mono);font-variant-numeric:tabular-nums;box-shadow:0 0 0 1px rgba(237,237,237,.16)}
 .zone .ztag{position:absolute;top:-24px;left:-2px}
 #cursor{position:fixed;pointer-events:none;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000a;transform:translate(-50%,-50%);display:none;z-index:10}
@@ -191,7 +196,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 </svg>
 <div class="app" id="app">
   <aside>
-    <div class="brand"><div class="dot"></div><div><b>Clean SDXL</b><small id="gpu">…</small></div></div>
+    <div class="brand"><div class="dot"></div><div><b>Clean Texte</b><small id="gpu">…</small></div></div>
 
     <div class="sec">
       <h3>1 · Fichiers</h3>
@@ -199,7 +204,8 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       <input type="file" id="pick" accept=".psd" multiple hidden>
       <div class="files" id="files"></div>
       <div class="batch">
-        <button id="bClean" disabled title="Génère toutes les pages qui ont un masque (peint ici, ou calque « masque » du PSD)"><svg class="i"><use href="#i-play"/></svg>Générer toutes les pages masquées</button>
+        <button id="bDetect" disabled title="Détecte le texte de toutes les pages de la liste"><svg class="i"><use href="#i-scan"/></svg>Détecter toutes les pages</button>
+        <button id="bClean" disabled title="Génère toutes les pages (détecte d'abord celles sans masque)"><svg class="i"><use href="#i-play"/></svg>Nettoyer toutes les pages</button>
         <button id="bApply" disabled title="Écrit le résultat de chaque page prête dans son PSD"><svg class="i"><use href="#i-save"/></svg>Appliquer à toutes les pages</button>
         <button id="bQueue" disabled title="Le serveur traite les pages l'une après l'autre, même onglet fermé (la nuit…)"><svg class="i"><use href="#i-list"/></svg>Mettre en file d'attente…</button>
         <button id="bZip" disabled title="Télécharge toutes les pages enregistrées dans un seul .zip"><svg class="i"><use href="#i-archive"/></svg>Tout télécharger (zip)</button>
@@ -211,6 +217,18 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 
     <div class="sec">
       <h3>2 · Masque</h3>
+      <button id="detect" class="full" disabled><svg class="i"><use href="#i-scan"/></svg>Détecter automatiquement</button>
+      <div class="opts">
+        <label><input type="checkbox" id="oTexte" checked> Texte</label>
+        <label><input type="checkbox" id="oTags" checked> Tags de sites</label>
+        <label><input type="checkbox" id="oSfx"> SFX</label>
+        <label title="Ne détecte que le texte posé dans une bulle blanche unie (ni dessin, ni tags, ni bulles colorées)"><input type="checkbox" id="oBulles"> Bulles blanches seulement</label>
+      </div>
+      <details class="more"><summary>Ne jamais effacer (titres, logos, crédits…)</summary>
+        <textarea id="ignore"></textarea>
+        <button id="ignoreSave" class="full">Enregistrer la liste</button>
+        <div class="hint">Un texte par ligne. Le texte coréen n'est jamais effacé (sauf SFX coché). Un dialogue qui cite un de ces noms est quand même effacé.</div>
+      </details>
       <div class="tools">
         <button id="tBrush" class="on" title="B"><svg class="i"><use href="#i-brush"/></svg>Pinceau</button>
         <button id="tErase" title="E"><svg class="i"><use href="#i-eraser"/></svg>Gomme</button>
@@ -218,17 +236,22 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
         <button id="clear"><svg class="i"><use href="#i-trash"/></svg>Effacer tout</button>
       </div>
       <div class="range"><input type="range" id="size" min="4" max="150" value="28"><span id="sizeV">28 px</span></div>
-      <div class="hint">Peins ce que SDXL doit refaire, contour des lettres compris. Un calque « masque » dans le PSD est chargé tout seul.</div>
+      <div class="hint">Détecte, puis corrige : gomme ce qu'il faut garder, peins ce qui manque, contour compris. Le texte des bulles unies est rempli sans IA.</div>
       <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span><span><kbd>Alt</kbd> + molette zoom</span><span><kbd>Ctrl</kbd> + molette défilement horizontal</span><span>clic droit + glisser taille</span></div>
     </div>
 
     <div class="sec">
       <h3>3 · Qualité</h3>
       <div class="q" id="q">
+        <label><input type="radio" name="q" value="bulles"><div><b>Bulles blanches</b><small>remplit seulement les bulles blanches · sans IA · quelques secondes</small></div></label>
         <label><input type="radio" name="q" value="rapide"><div><b>Rapide</b><small>2 versions · ≈ 35 s par zone</small></div></label>
         <label><input type="radio" name="q" value="normal" checked><div><b>Normal</b><small>4 versions · ≈ 1 min par zone</small></div></label>
         <label><input type="radio" name="q" value="max"><div><b>Max</b><small>6 versions + finition · ≈ 2 min 40 par zone</small></div></label>
       </div>
+      <label class="row check" style="margin-top:8px" title="Envoie les fonds reconnus comme fenêtres système à SDXL. Tu peux aussi forcer SDXL sur chaque fond simple après génération."><input type="checkbox" id="oSysteme" checked><span>Utiliser SDXL pour les fenêtres système</span></label>
+      <label class="row check" style="margin-top:8px"><input type="checkbox" id="oTout"><span>Forcer SDXL sur tout le masque</span></label>
+      <div class="hint" id="sdInfo">Même les fonds simples auront des variantes si tu forces SDXL.</div>
+      <div hidden id="oldServer" style="color:var(--warn)">Serveur à redémarrer. Ferme la console Clean Texte, relance lancer_app.bat puis recharge cette page.</div>
     </div>
 
     <div class="sec">
@@ -257,6 +280,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
     <div class="stage" id="stage">
       <div class="page" id="page" style="display:none">
         <img id="img" alt="">
+        <canvas id="bubbles"></canvas>
         <canvas id="preview"></canvas>
         <canvas id="mask"></canvas>
         <div id="zonesLayer"></div>
@@ -279,7 +303,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 <div class="big" id="big"><img alt=""></div>
 <div class="perf" id="queue"><header><b>File d'attente</b><button id="queueClose" class="ic" title="Fermer" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button></header>
   <div class="qform">
-    <div class="hint">Le serveur traite les pages de la liste l'une après l'autre, même onglet fermé : laisse seulement la fenêtre de l'app ouverte. Il reprend la qualité et le décor choisis à gauche. Seules les pages qui ont un masque sont ajoutées.</div>
+    <div class="hint">Le serveur traite les pages de la liste l'une après l'autre, même onglet fermé : laisse seulement la fenêtre de l'app ouverte. Il reprend la qualité, le décor et les options de détection choisis à gauche. Les masques déjà faits sont gardés, les autres pages sont détectées.</div>
     <div class="q">
       <label><input type="radio" name="qmode" value="preparer" checked><div><b>Préparer les versions</b><small>tu choisis ensuite une version par zone, comme d'habitude</small></div></label>
       <label><input type="radio" name="qmode" value="appliquer"><div><b>Appliquer directement la version 1</b><small>écrite dans chaque PSD, et copiée dans le dossier d'enregistrement s'il est rempli</small></div></label>
@@ -289,12 +313,12 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
   <div class="list" id="qList"><div class="hint">File vide.</div></div></div>
 <div class="perf" id="perf"><header><b>Performances</b><button id="perfClose" class="ic" title="Fermer" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button></header>
   <div class="plegend" id="perfLegend"></div>
-  <div class="list" id="perfList"><div class="hint">Aucune mesure pour l'instant : ouvre ou génère une page.</div></div></div>
+  <div class="list" id="perfList"><div class="hint">Aucune mesure pour l'instant : ouvre, détecte ou génère une page.</div></div></div>
 
 <script>
 const $ = s => document.querySelector(s);
 const st = { doc:null, tool:'brush', size:28, zoom:1, strokes:[], initMask:null, job:null, zones:[], choices:{}, showMask:true, before:false };
-const img=$('#img'), mask=$('#mask'), mctx=mask.getContext('2d'), prev=$('#preview'), pctx=prev.getContext('2d');
+const img=$('#img'), mask=$('#mask'), mctx=mask.getContext('2d'), prev=$('#preview'), pctx=prev.getContext('2d'), bub=$('#bubbles'), bctx=bub.getContext('2d');
 const store = { get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}} };
 
 async function api(url, body){
@@ -319,11 +343,11 @@ function renderFiles(){
     d.innerHTML=`<span class="fn">${x.name.replace(/</g,'&lt;')}</span>${x.drop?`<i>${x.handle?'original':'copie'}</i>`:''}${bd?`<b class="${bd[1]}">${bd[0]}</b>`:''}`;
     d.onclick=()=>openDoc(x.path); if(st.doc&&st.doc.path===x.path) d.classList.add('cur'); f.appendChild(d) });
   const busy=!!st.batch;
-  $('#bClean').disabled=busy||!st.files.length;
+  $('#bDetect').disabled=$('#bClean').disabled=busy||!st.files.length;
   $('#bApply').disabled=busy||!Object.values(st.pages).some(p=>p.job&&p.job.state==='fini');
   $('#bZip').disabled=busy||!savedPaths().length;
   $('#bQueue').disabled=!st.files.length;
-  $('#qAdd').disabled=!st.files.length; $('#qAdd').textContent=st.files.length?'Ajouter les pages masquées de la liste':'Ajoute d\'abord des pages à la liste';
+  $('#qAdd').disabled=!st.files.length; $('#qAdd').textContent=st.files.length?`Ajouter les ${st.files.length} page(s) de la liste`:'Ajoute d\'abord des pages à la liste';
 }
 const savedPaths=()=>st.files.map(x=>x.path).filter(p=>st.pages[p]&&st.pages[p].badge&&st.pages[p].badge[1]==='ok');
 async function listDir(){
@@ -390,14 +414,14 @@ async function openDoc(path){
     const pg=page(path); pg.w=r.w; pg.h=r.h;
     document.querySelectorAll('.files div').forEach(d=>d.classList.toggle('cur', d.dataset.path===path));
     const fe=st.files.find(x=>x.path===path); $('#docname').textContent=fe&&fe.drop?fe.name:path; $('#dl').disabled=false;
-    for(const c of [mask,prev]){ c.width=r.w; c.height=r.h }
+    for(const c of [mask,prev,bub]){ c.width=r.w; c.height=r.h }
     resetResults(); st.job=pg.job; st.choices=pg.choices;
     st.strokes=pg.strokes; st.initMask=pg.initMask;
     if(!pg.loaded && r.mask){ const m=new Image(); await new Promise(ok=>{ m.onload=ok; m.src=r.mask }); st.initMask=pg.initMask=m }
     pg.loaded=true; redrawMask();
     await new Promise((ok,ko)=>{ img.onload=ok; img.onerror=()=>ko(new Error('Image illisible')); img.src=`/api/image?path=${encodeURIComponent(path)}&v=${r.v}` });
     $('#empty').style.display='none'; $('#page').style.display='block';
-    fit(); $('#gen').disabled=!!(st.job&&st.job.state==='en cours');
+    fit(); $('#gen').disabled=!!(st.job&&st.job.state==='en cours'); $('#detect').disabled=false;
     status(r.mask&&!pg.strokes.length ? 'Calque « masque » du PSD chargé.' : '');
     if(st.job) poll();  // reaffiche les versions deja generees (ou la progression) de cette page
   }catch(e){ status(e.message,true) }
@@ -465,15 +489,26 @@ function maskOf(path){  // PNG du masque d'une page (affichee ou non), null si v
   const c=document.createElement('canvas'); c.width=pg.w; c.height=pg.h; const ctx=c.getContext('2d');
   paintMask(ctx, pg.initMask, pg.strokes); return canvasEmpty(ctx)?null:c.toDataURL('image/png');
 }
-async function masquePage(path){  // masque d'une page, meme jamais ouverte (lit alors le calque « masque » du PSD)
-  const pg=page(path); if(st.doc&&st.doc.path===path) savePage();
-  if(!pg.loaded){
-    const r=await api('/api/open',{path}); pg.w=r.w; pg.h=r.h;
-    if(r.mask){ const m=new Image(); await new Promise((ok,ko)=>{ m.onload=ok; m.onerror=()=>ko(new Error('Masque illisible')); m.src=r.mask }); pg.initMask=m }
-    pg.loaded=true;
+const detectOpts=()=>({texte:$('#oTexte').checked, sfx:$('#oSfx').checked, tags:$('#oTags').checked, bulles:$('#oBulles').checked});
+async function detectPage(path, pre){  // ajoute la detection au masque de la page (affichee ou non)
+  const r=pre||await api('/api/detect',{path, ...detectOpts()});  // pre : resultat deja obtenu (detection anticipee)
+  const pg=page(path); pg.w=r.w; pg.h=r.h;
+  if(r.mask){
+    const im=new Image(); await new Promise(ok=>{ im.onload=ok; im.src=r.mask });
+    if(st.doc&&st.doc.path===path){ st.strokes.push({img:im}); redrawMask(); if(!st.showMask) toggleMask() }
+    else pg.strokes.push({img:im});
   }
-  return maskOf(path);
+  return r;
 }
+$('#detect').onclick=async()=>{
+  if(!st.doc) return; const b=$('#detect'); b.disabled=true; status('Détection du texte…');
+  try{
+    const r=await detectPage(st.doc.path);
+    if(!r.mask){ status('Rien détecté.'); return }
+    setBadge(st.doc.path,'masque');
+    status(`${r.zones} bloc(s) de texte${r.tags?` + ${r.tags} tag(s)`:''} détecté(s). Vérifie le masque, puis Générer. (Ctrl+Z annule la détection)`);
+  }catch(e){ status(e.message,true) } finally{ b.disabled=false }
+};
 function pos(e){ const r=mask.getBoundingClientRect(); return [(e.clientX-r.left)/st.zoom,(e.clientY-r.top)/st.zoom] }
 let cur=null;
 mask.addEventListener('pointerdown',e=>{
@@ -507,10 +542,17 @@ function maskEmpty(){ return canvasEmpty(mctx) }
 function toggleMask(){ st.showMask=!st.showMask; mask.style.opacity=st.showMask?.5:0 }
 
 // ---------- generation ----------
-document.querySelectorAll('input[name=q]').forEach(r=>r.onchange=()=>store.set('q',r.value));
+function syncQuality(){
+  const white=$('input[name=q]:checked').value==='bulles';
+  $('#oTout').disabled=white;
+  $('#oSysteme').disabled=white||$('#oTout').checked;
+  $('#sdInfo').textContent=white?'Le mode Bulles blanches désactive SDXL.':'Forcer SDXL inclut aussi les bulles. Le calcul prendra plus de temps.';
+}
+$('#oTout').onchange=syncQuality;
+document.querySelectorAll('input[name=q]').forEach(r=>r.onchange=()=>{store.set('q',r.value);syncQuality()});
 async function startJob(path, maskData){
   const qualite=document.querySelector('input[name=q]:checked').value;
-  const r=await api('/api/generate',{path, mask:maskData, qualite, prompt:$('#prompt').value, prompt_auto:$('#oAuto').checked});
+  const r=await api('/api/generate',{path, mask:maskData, qualite, prompt:$('#prompt').value, prompt_auto:$('#oAuto').checked, systeme_ia:$('#oSysteme').checked, tout_sdxl:$('#oTout').checked});
   const pg=page(path); pg.job={id:r.job,state:'en cours',path,batch:!!st.batch}; pg.choices={};
   setBadge(path,'génération…','run');
   if(st.doc&&st.doc.path===path){ resetResults(); st.job=pg.job; st.choices=pg.choices; $('#gen').disabled=true; poll() }
@@ -538,6 +580,7 @@ async function poll(){  // affiche la progression / les versions de la generatio
     const pct=Math.min(100,100*j.done/Math.max(1,j.total));
     if(!st.batch&&!job.batch){ $('#bar').style.width=(j.state==='fini'?100:pct)+'%';
       status(j.message+(j.state==='en cours'&&j.eta!=null?` · ${Math.round(pct)} % · reste ≈ ${fmt(j.eta)}`:'')+(j.avert?` · ${j.avert}`:''), j.state==='erreur') }
+    if(j.nbulles && !st.bulles && j.state==='fini') addBulles(j.nbulles, j.bulles_box, j.regions||[]);
     while(st.zones.length<j.zones.length) addZone(j.zones[st.zones.length], st.zones.length);
     if(j.state==='en cours') return setTimeout(poll,700);
     if(j.state==='fini') setBadge(job.path,'prêt','ready');
@@ -546,15 +589,57 @@ async function poll(){  // affiche la progression / les versions de la generatio
 }
 function resetResults(){
   if(!st.showMask) toggleMask();
-  st.zones=[]; st.choices={}; $('#zcards').innerHTML=''; $('#zonesLayer').innerHTML='';
-  pctx.clearRect(0,0,prev.width,prev.height); $('#app').classList.remove('has-results');
-  $('#apply').disabled=true; $('#cmp').disabled=true; st.before=false; prev.style.display=''; $('#cmp').classList.remove('on');
+  st.zones=[]; st.choices={}; st.bulles=null; $('#zcards').innerHTML=''; $('#zonesLayer').innerHTML='';
+  pctx.clearRect(0,0,prev.width,prev.height); bctx.clearRect(0,0,bub.width,bub.height); $('#app').classList.remove('has-results');
+  $('#apply').disabled=true; $('#cmp').disabled=true; st.before=false; prev.style.display=bub.style.display=''; $('#cmp').classList.remove('on');
+}
+function addBulles(n, box, regions){
+  st.bulles={n, box, regions}; if(st.showMask) toggleMask();
+  $('#app').classList.add('has-results'); $('#cmp').disabled=false;
+  if(st.choices.bulles===undefined) st.choices.bulles=1;
+  if(!regions.length){ // anciens résultats sans détail
+    const im=new Image(); im.onload=()=>bctx.drawImage(im,box.x,box.y); im.src=`/api/job/${st.job.id}/bulles.png`; return;
+  }
+  regions.forEach((r,i)=>{
+    if(r.ia) return;
+    const key='b:'+i, card=document.createElement('div'); card.className='zcard'; card.id='bc'+i;
+    if(st.choices[key]===undefined) st.choices[key]=st.choices.bulles;
+    card.innerHTML=`<header><span class="ztag">S${i+1}</span><b>Fond simple ${i+1}</b><button>Voir sur la page</button></header>
+      <div class="thumbs"></div><div class="zactions"><label><input type="checkbox" style="width:auto"> Garder ce nettoyage</label>
+      <button class="force">Générer avec SDXL · 6 versions</button></div>`;
+    card.querySelector('header button').onclick=()=>$('#stage').scrollTo({top:r.y*st.zoom-40,behavior:'smooth'});
+    const cb=card.querySelector('input'); cb.checked=!!st.choices[key];
+    cb.onchange=()=>{ st.choices[key]=cb.checked?1:0; refreshBulles(); updateApply() };
+    card.querySelector('.force').onclick=()=>regenerer('region',i);
+    [0,1].forEach(v=>{
+      const t=document.createElement('div'); t.className='thumb';
+      const src=`/api/job/${st.job.id}/region/${i}/${v}.jpg`;
+      t.innerHTML=`<img src="${src}" loading="lazy"><em>${v?'Nettoyé':'Original'}</em>`;
+      t.onclick=()=>{ cb.checked=!!v; cb.onchange() };
+      t.ondblclick=()=>{ const b=$('#big'); b.querySelector('img').src=src; b.style.display='flex' };
+      thAppend(card,t);
+    });
+    $('#zcards').appendChild(card);
+  });
+  refreshBulles(); drawZones(); updateApply();
+}
+function thAppend(card,t){ card.querySelector('.thumbs').appendChild(t) }
+let bullesRequest=0;
+function refreshBulles(){
+  if(!st.bulles||!st.job) return;
+  const seq=++bullesRequest, job=st.job, {box,regions}=st.bulles;
+  const excluded=regions.map((r,i)=>!r.ia&&!st.choices['b:'+i]?i:null).filter(i=>i!==null);
+  regions.forEach((r,i)=>document.querySelectorAll(`#bc${i} .thumb`).forEach((t,v)=>t.classList.toggle('sel',v===+!!st.choices['b:'+i])));
+  const im=new Image(); im.onload=()=>{ if(seq===bullesRequest&&st.job===job){ bctx.clearRect(0,0,bub.width,bub.height); bctx.drawImage(im,box.x,box.y) } };
+  im.src=`/api/job/${job.id}/bulles_selection.png?exclure=${excluded.join(',')}`;
 }
 function updateApply(){
-  const n=Object.values(st.choices).filter(Boolean).length;
+  const n=Object.entries(st.choices).filter(([k,v])=>/^\d+$/.test(k)&&v).length,
+    b=st.bulles?.regions.length ? st.bulles.regions.filter((r,i)=>!r.ia&&st.choices['b:'+i]).length : (st.choices.bulles?1:0);
+  const parts=[]; if(n) parts.push(`${n} zone${n>1?'s':''}`); if(b) parts.push('bulles');
   const running=st.job && (st.job.state==='en cours'||st.regen===st.job.id);
-  $('#apply').textContent = running ? 'Appliquer (à la fin de la génération)' : n ? `Appliquer au PSD (${n} zone${n>1?'s':''})` : 'Rien à appliquer';
-  $('#apply').disabled = running || !n;
+  $('#apply').textContent = running ? 'Appliquer (à la fin de la génération)' : parts.length ? `Appliquer au PSD (${parts.join(' + ')})` : 'Rien à appliquer';
+  $('#apply').disabled = running || !parts.length;
 }
 function addZone(z, zi){
   if(!st.zones.length && st.showMask) toggleMask();  // cache le masque pour voir le resultat
@@ -563,7 +648,7 @@ function addZone(z, zi){
   const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
   card.innerHTML=`<header><span class="ztag">${zi+1}</span><b>Zone ${zi+1}</b><button type="button" class="primary moreVersions" title="Relancer cette zone en qualité Max, sans perdre les anciennes versions">+ 6 versions</button><button type="button" class="locate">Voir sur la page</button></header>${z.decor?`<div class="zdecor" title="Décor reconnu automatiquement, ajouté au prompt de cette zone"><b>Décor :</b> ${esc(z.decor)}</div>`:''}<div class="thumbs"></div>`;
   card.querySelector('.locate').onclick=()=>scrollToZone(zi);
-  card.querySelector('.moreVersions').onclick=()=>regenerer(zi);
+  card.querySelector('.moreVersions').onclick=()=>regenerer('zone',zi);
   const th=card.querySelector('.thumbs');
   [0,...z.seeds].forEach(s=>{
     const t=document.createElement('div'); t.className='thumb'; t.dataset.seed=s;
@@ -575,15 +660,15 @@ function addZone(z, zi){
   $('#zcards').appendChild(card); drawZones(); choose(zi, st.choices[zi]!==undefined ? st.choices[zi] : z.seeds[0]);
   setTimeout(()=>{ if(window.innerWidth<1400) fit() }, 50);
 }
-async function regenerer(index){
+async function regenerer(type,index){
   if(!st.job||st.regen===st.job.id) return;
   const job=st.job, pg=page(job.path);
   try{
     st.regen=job.id; updateApply();
-    const active=$('#zc'+index+' .moreVersions');
-    document.querySelectorAll('.moreVersions').forEach(b=>b.disabled=true);
+    const active=$(type==='zone'?'#zc'+index+' .moreVersions':'#bc'+index+' .force');
+    document.querySelectorAll('.moreVersions,.force').forEach(b=>b.disabled=true);
     if(active) active.textContent='Calcul en cours…';
-    await api(`/api/job/${job.id}/regenerate`,{index});
+    await api(`/api/job/${job.id}/regenerate`,{type,index});
     while(true){
       await new Promise(r=>setTimeout(r,1500));
       const j=await api('/api/job/'+job.id);
@@ -596,12 +681,14 @@ async function regenerer(index){
     if(st.job===job){
       const choices={...st.choices}; resetResults(); st.choices=choices; pg.choices=choices;
       await poll();
-      $('#zc'+index)?.scrollIntoView({block:'nearest'});
+      if(type==='zone') $('#zc'+index)?.scrollIntoView({block:'nearest'});
       status('Six nouvelles versions sont disponibles.');
     }
   }catch(e){ if(st.job===job) status(e.message,true) }
   finally{ if(st.regen===job.id) st.regen=null; if(st.job===job){
-    document.querySelectorAll('.moreVersions').forEach(b=>{ b.disabled=false; b.textContent='+ 6 versions' });
+    document.querySelectorAll('.moreVersions,.force').forEach(b=>{
+      b.disabled=false; b.textContent=b.classList.contains('moreVersions')?'+ 6 versions':'Générer avec SDXL · 6 versions';
+    });
     updateApply()
   } }
 }
@@ -615,7 +702,7 @@ function choose(zi, s){
     for(const a of st.zones) if(a.patch) pctx.drawImage(a.patch,a.x,a.y,a.side,a.side);
   }
   paint();
-  if(s){ const im=new Image(); im.onload=()=>{ if(st.zones[zi]===z&&st.choices[zi]===s){z.patch=im;paint()} }; im.src=`/api/job/${st.job.id}/${zi}/${s}.png` }
+  if(s){ const im=new Image(); im.onload=()=>{ if(st.zones[zi]===z&&st.choices[zi]===s){z.patch=im;paint()} }; im.src=`/api/job/${st.job.id}/${zi}/${s}.${$('#oldServer').hidden?'png':'jpg'}` }
   updateApply();
 }
 function drawZones(){
@@ -623,9 +710,15 @@ function drawZones(){
   st.zones.forEach((z,i)=>{ const d=document.createElement('div'); d.className='zone';
     Object.assign(d.style,{left:z.x*st.zoom+'px',top:z.y*st.zoom+'px',width:z.side*st.zoom+'px',height:z.side*st.zoom+'px'});
     d.innerHTML=`<span class="ztag">${i+1}</span>`; L.appendChild(d) });
+  (st.bulles?.regions||[]).forEach((r,i)=>{
+    if(r.ia) return;
+    const d=document.createElement('div'); d.className='zone simple';
+    Object.assign(d.style,{left:r.x*st.zoom+'px',top:r.y*st.zoom+'px',width:r.w*st.zoom+'px',height:r.h*st.zoom+'px'});
+    d.innerHTML=`<span class="ztag">S${i+1}</span>`; L.appendChild(d);
+  });
 }
 function scrollToZone(i){ const z=st.zones[i], s=$('#stage'); s.scrollTo({top:z.y*st.zoom-40, behavior:'smooth'}) }
-function toggleBefore(){ if($('#cmp').disabled) return; st.before=!st.before; prev.style.display=st.before?'none':''; $('#cmp').classList.toggle('on',st.before) }
+function toggleBefore(){ if($('#cmp').disabled) return; st.before=!st.before; prev.style.display=bub.style.display=st.before?'none':''; $('#cmp').classList.toggle('on',st.before) }
 $('#cmp').onclick=toggleBefore;
 
 async function askWrite(path){  // permission de reecrire le fichier d'origine (a demander pendant le clic)
@@ -635,9 +728,9 @@ async function askWrite(path){  // permission de reecrire le fichier d'origine (
 }
 async function applyPage(path, canWrite, inBatch){
   const pg=page(path), fe=st.files.find(x=>x.path===path);
-  // choix par defaut (version 1 partout) completes par ceux faits a la main
+  // choix par defaut (version 1 partout, bulles incluses) completes par ceux faits a la main
   const j=await api('/api/job/'+pg.job.id), choices={};
-  j.zones.forEach((z,i)=>choices[i]=z.seeds[0]);
+  j.zones.forEach((z,i)=>choices[i]=z.seeds[0]); if(j.nbulles) choices.bulles=1;
   Object.assign(choices, pg.choices);
   const dest=$('#outDir').value.trim();
   const r=await api('/api/apply',{job:pg.job.id, choices, dest});
@@ -663,8 +756,8 @@ $('#apply').onclick=async()=>{
   try{
     page(path).choices=st.choices;
     const {r, where}=await applyPage(path, canWrite);
-    toast(`Enregistré ${where} : ${r.zones} zone(s)`);
-    st.job=null; await openDoc(path); status('PSD enregistré. Tu peux refaire d\'autres zones.');
+    toast(`Enregistré ${where} : ${r.zones} zone(s)${r.bulles?` + ${r.bulles} bulle(s)`:''}`);
+    st.job=null; await openDoc(path); status('PSD enregistré. Tu peux nettoyer d\'autres textes.');
   }catch(e){ status(e.message,true); $('#apply').disabled=false }
 };
 
@@ -675,24 +768,53 @@ async function runBatch(fn){
   try{ await fn() }catch(e){ status(e.message,true) }
   finally{ st.batch=false; renderFiles(); $('#bar').style.width='0' }
 }
-$('#bClean').onclick=()=>runBatch(async()=>{
-  const files=st.files.map(x=>x.path), t0=Date.now(); let done=0, sans=0;
+$('#bDetect').onclick=()=>runBatch(async()=>{
+  const files=st.files.map(x=>x.path); let n=0;
   for(const [i,p] of files.entries()){
-    const pg=page(p), label=`Page ${i+1}/${files.length} (${p.split(/[\\/]/).pop()})`;
+    batchStatus(`Détection ${i+1}/${files.length} : ${p.split(/[\\/]/).pop()}`, 100*i/files.length);
+    setBadge(p,'détection…','run');
+    const r=await detectPage(p); n+=r.zones+r.tags; setBadge(p, r.mask?'masque':'rien', '');
+  }
+  batchStatus(`Détection terminée : ${n} bloc(s) sur ${files.length} page(s). Clique une page pour vérifier son masque.`,100);
+});
+$('#bClean').onclick=()=>runBatch(async()=>{
+  const files=st.files.map(x=>x.path), t0=Date.now(); let done=0;
+  // detection anticipee : pendant que le GPU genere la page N, le serveur detecte la page N+1 (CPU).
+  // Une seule a la fois. Le resultat n'est ajoute au masque qu'au moment de traiter la page, et seulement
+  // si elle n'a toujours pas de masque et si les options de detection n'ont pas change.
+  let pref=null;
+  const aDetecter=p=>{ const pg=page(p); if(st.doc&&st.doc.path===p) savePage(); return !(pg.job&&pg.job.state==='fini') && !maskOf(p) };
+  for(const [i,p] of files.entries()){
+    const pg=page(p); const label=`Page ${i+1}/${files.length} (${p.split(/[\\/]/).pop()})`;
     if(pg.job&&pg.job.state==='fini') continue;           // deja generee
-    batchStatus(`${label} : lecture du masque…`, 100*i/files.length);
-    const m=await masquePage(p);
-    if(!m){ setBadge(p,'sans masque',''); sans++; continue }
+    if(st.doc&&st.doc.path===p) savePage();
+    let m=maskOf(p);
+    let pre=null;
+    if(pref&&pref.path===p){
+      batchStatus(`${label} : détection (anticipée)…`, 100*i/files.length);
+      const r=await pref.promise;                          // ne leve jamais (erreur -> null)
+      if(r && JSON.stringify(pref.opts)===JSON.stringify(detectOpts())) pre=r;
+      pref=null;
+    }
+    if(!m){ batchStatus(`${label} : détection…`, 100*i/files.length); setBadge(p,'détection…','run'); await detectPage(p, pre); m=maskOf(p) }
+    if(!m){ setBadge(p,'rien',''); continue }
     batchStatus(`${label} : génération…`, 100*i/files.length);
-    const j=await waitJob(await startJob(p, m), info=>{
+    const job=await startJob(p, m);
+    const nx=files.slice(i+1).find(aDetecter);
+    if(nx && !(pref&&pref.path===nx)){
+      const opts=detectOpts(); setBadge(nx,'détection…','run');
+      pref={path:nx, opts, promise:api('/api/detect',{path:nx, ...opts})
+        .then(r=>{ if(page(nx).badge&&page(nx).badge[0]==='détection…') setBadge(nx,'détectée',''); return r })
+        .catch(()=>{ setBadge(nx,'',''); return null })};
+    }
+    const j=await waitJob(job, info=>{
       const pct=100*(i+Math.min(1,info.done/Math.max(1,info.total)))/files.length;
       const el=(Date.now()-t0)/1000, eta=pct>2?el*(100-pct)/pct:null;
       batchStatus(`${label} : ${info.message}${eta!=null?` · total ${Math.round(pct)} % · reste ≈ ${fmt(eta)}`:''}`, pct);
     });
     if(j.state==='fini') done++;
   }
-  const ign=sans?` ${sans} page(s) sans masque ignorée(s).`:'';
-  batchStatus(done?`Terminé en ${fmt((Date.now()-t0)/1000)} : ${done} page(s) prête(s).${ign} Vérifie les versions page par page, puis « Appliquer à toutes les pages ».`:`Aucune page générée.${ign}`,100);
+  batchStatus(`Terminé en ${fmt((Date.now()-t0)/1000)} : ${done} page(s) prête(s). Vérifie les versions page par page, puis « Appliquer à toutes les pages ».`,100);
 });
 $('#bApply').onclick=async()=>{
   const ready=st.files.map(x=>x.path).filter(p=>st.pages[p]&&st.pages[p].job&&st.pages[p].job.state==='fini');
@@ -716,12 +838,14 @@ $('#bZip').onclick=()=>{
   const a=document.createElement('a'); a.href='/api/zip?paths='+encodeURIComponent(JSON.stringify(ps)); a.download='pages_nettoyees.zip';
   document.body.appendChild(a); a.click(); a.remove(); status(`Préparation du zip de ${ps.length} page(s)… le téléchargement va démarrer.`);
 };
+api('/api/ignore').then(r=>$('#ignore').value=r.text).catch(()=>{});
+$('#ignoreSave').onclick=async()=>{ try{ const r=await api('/api/ignore',{text:$('#ignore').value}); toast(`Liste enregistrée (${r.n} texte(s)) — relance la détection`) }catch(e){ status(e.message,true) } };
 $('#outDir').value=store.get('outDir')||''; $('#outDir').onchange=e=>store.set('outDir',e.target.value.trim());
 
 // ---------- file d'attente ----------
 // Le serveur traite les chapitres seul ; la page ne fait qu'afficher l'etat (toutes les 3 s tant qu'un chapitre
 // tourne ou que le panneau est ouvert) et prevenir quand un chapitre se termine.
-const QETAT={'en attente':'','préparation':'run','génération':'run','prête':'ok','enregistrée':'ok','rien':'','erreur':'err','annulée':'','remplacée':'','interrompue':'err','terminée':'ok','en cours':'run'};
+const QETAT={'en attente':'','détection':'run','génération':'run','prête':'ok','enregistrée':'ok','rien':'','erreur':'err','annulée':'','remplacée':'','interrompue':'err','terminée':'ok','en cours':'run'};
 const qPrev={};
 const nomFichier=p=>p.split(/[\\/]/).pop();
 const escH=t=>String(t??'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
@@ -740,7 +864,7 @@ async function refreshQueue(){
   const L=$('#qList');
   if(!E.length) L.innerHTML='<div class="hint">File vide.</div>';
   else L.innerHTML=E.slice().reverse().map(e=>{
-    const fin=e.pages.filter(p=>!['en attente','préparation','génération'].includes(p.etat)).length, n=e.pages.length;
+    const fin=e.pages.filter(p=>!['en attente','détection','génération'].includes(p.etat)).length, n=e.pages.length;
     const pr=e.progression, pct=100*(fin+(pr?Math.min(1,pr.done/Math.max(1,pr.total)):0))/n;
     const R=e.reglages, mode=R.mode==='appliquer'?'version 1 appliquée':'versions à choisir';
     const prete=e.pages.some(p=>p.etat==='prête'||p.etat==='enregistrée');
@@ -781,19 +905,16 @@ function openEntry(e){  // ajoute les pages du chapitre a la liste, avec leurs v
 }
 $('#qAdd').onclick=async()=>{
   if(!st.files.length) return; savePage();
-  const masques={}; $('#qAdd').disabled=true; $('#qAdd').textContent='Lecture des masques…';
-  try{ for(const x of st.files){ const pg=page(x.path); if(pg.job&&pg.job.state==='fini') continue; const m=await masquePage(x.path); if(m) masques[x.path]=m } }
-  catch(e){ toast(e.message); return renderFiles() }
-  const paths=Object.keys(masques), sans=st.files.length-paths.length;
-  if(!paths.length){ toast('Aucune page à ajouter : peins d\'abord un masque.'); return renderFiles() }
-  const body={paths, masques, qualite:document.querySelector('input[name=q]:checked').value,
-    prompt:$('#prompt').value, prompt_auto:$('#oAuto').checked, mode:document.querySelector('input[name=qmode]:checked').value,
+  const paths=st.files.map(x=>x.path), masques={};
+  for(const p of paths){ const pg=st.pages[p]; if(pg&&pg.job&&pg.job.state==='fini') continue; const m=maskOf(p); if(m) masques[p]=m }
+  const body={paths, masques, opts:detectOpts(), qualite:document.querySelector('input[name=q]:checked').value,
+    prompt:$('#prompt').value, prompt_auto:$('#oAuto').checked, systeme_ia:$('#oSysteme').checked, tout_sdxl:$('#oTout').checked, mode:document.querySelector('input[name=qmode]:checked').value,
     dest:$('#outDir').value.trim()};
   try{
     const b=$('#qAdd'); b.disabled=true;
     await api('/api/file',body);
     try{ if(window.Notification&&Notification.permission==='default') Notification.requestPermission() }catch(_){}
-    toast(`${paths.length} page(s) ajoutée(s) à la file d'attente${sans?` · ${sans} sans masque ou déjà prête(s)`:''}`);
+    toast(`${paths.length} page(s) ajoutée(s) à la file d'attente${Object.keys(masques).length?` (${Object.keys(masques).length} avec leur masque)`:''}`);
   }catch(e){ toast(e.message) } finally{ renderFiles() }
   refreshQueue();
 };
@@ -803,23 +924,25 @@ $('#queueClose').onclick=()=>$('#queue').classList.remove('on');
 document.querySelectorAll('input[name=qmode]').forEach(r=>r.onchange=()=>store.set('qmode',r.value));
 
 // ---------- performances ----------
-// une couleur par famille d'etape (nuances dans la famille) : PSD gris, preparation CPU sable, SDXL corail
+// une couleur par famille d'etape (nuances dans la famille) : PSD gris, detection bleu, remplissage CPU sable, SDXL corail
 const PFAM=[['PSD et modèles',{chargement_modeles:'#5a5a60',lecture_psd:'#7a7a80',ecriture_psd:'#a1a1a6'}],
-  ['Préparation (CPU)',{lama:'#c9a35f',crops:'#a8843f',legende:'#b89650',attente_cpu:'#8a6c33',fusion:'#e0c089'}],
+  ['Détection',{detection:'#5b8fd1',ocr:'#7aa6de',tags:'#9abdea',masques:'#3f74b8',classification:'#b5cff2'}],
+  ['Remplissage CPU',{lama:'#c9a35f',crops:'#a8843f',legende:'#b89650',attente_cpu:'#8a6c33',fusion:'#e0c089'}],
   ['SDXL (GPU)',{sdxl_preparation:'#c43a55',sdxl:'#ff4d6d',vae_decode:'#ff8ea2'}]];
 const PCOL=Object.assign({},...PFAM.map(f=>f[1]));
 $('#perfLegend').innerHTML=PFAM.map(([n,c])=>`<span><i style="background:${Object.values(c)[Math.min(1,Object.values(c).length-1)]}"></i>${n}</span>`).join('');
-const PTYPE={ouverture:'Ouverture',generation:'Génération',ecriture:'Écriture'};
+const PTYPE={ouverture:'Ouverture',detection:'Détection',generation:'Génération',ecriture:'Écriture'};
 async function refreshPerf(){
   if(!$('#perf').classList.contains('on')) return;
   try{
     const r=await api('/api/perf'), L=$('#perfList'); const lab=Object.fromEntries(r.etapes);
     const col=PCOL;
-    if(!r.historique.length){ L.innerHTML='<div class="hint">Aucune mesure pour l\'instant : ouvre ou génère une page.</div>' }
+    if(!r.historique.length){ L.innerHTML='<div class="hint">Aucune mesure pour l\'instant : ouvre, détecte ou génère une page.</div>' }
     else L.innerHTML=r.historique.slice().reverse().map(h=>{
       const et=Object.entries(h.etapes).sort((a,b)=>b[1].s-a[1].s), tot=h.total_s||1e-9;
       const c=h.compteurs||{}, mp=h.memoire_pic||{};
-      const cnt=[['zones_sdxl','zones SDXL'],['variantes_sdxl','variantes']]
+      const cnt=[['blocs_detectes','blocs détectés'],['blocs_gardes','gardés'],['blocs_ignores','ignorés'],['zones_detectees','zones'],['tags','tags'],
+        ['bulles_unies','bulles unies'],['zones_lama_seul','fonds simples (LaMa)'],['zones_sdxl','zones SDXL'],['variantes_sdxl','variantes']]
         .filter(([k])=>c[k]!==undefined).map(([k,l])=>`${c[k]} ${l}`).join(' · ');
       const mem=[mp.ram_mo!=null?`RAM ${mp.ram_mo} Mo`:'', mp.vram_pic_mo!=null?`VRAM pic ${mp.vram_pic_mo} Mo (carte ${mp.vram_utilisee_carte_mo}/${mp.vram_totale_mo} Mo)`:''].filter(Boolean).join(' · ');
       return `<div class="pcard"><div class="t"><b>${PTYPE[h.type]||h.type} — ${h.page||''}${h.info&&h.info.qualite?' ('+h.info.qualite+')':''}</b><span>${h.debut} · <b>${h.total_s.toFixed(1)} s</b></span></div>
@@ -855,7 +978,8 @@ const q=store.get('q'); if(q){ const r=document.querySelector(`input[name=q][val
 const qm=store.get('qmode'); if(qm){ const r=document.querySelector(`input[name=qmode][value=${qm}]`); if(r) r.checked=true }
 if(store.get('auto')==='0') $('#oAuto').checked=false; $('#oAuto').onchange=e=>store.set('auto',e.target.checked?'1':'0');
 refreshQueue();
-api('/api/info').then(i=>{ $('#gpu').textContent=i.gpu||'GPU non détecté'; }).catch(()=>{});
+syncQuality();
+api('/api/info').then(i=>{ $('#gpu').textContent=i.gpu||'GPU non détecté'; $('#oldServer').hidden=!!i.tout_sdxl }).catch(()=>{});
 const d=store.get('dir'); if(d) $('#dir').value=d;  // liste vide au lancement : le dossier n'est rouvert que sur OK
 </script>
 </body>

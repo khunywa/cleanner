@@ -163,7 +163,7 @@ def test_generation_rangee_sur_disque_identique(client, tmp_path, monkeypatch):
     # apres un redemarrage : la generation est relue depuis le disque
     del app.JOBS[j2]
     assert app.restaurer_job(j2, dossier) and client.get(f"/api/job/{j2}").json()["state"] == "fini"
-    ch = {"0": 2}
+    ch = {"0": 2, "bulles": 1}
     assert client.post("/api/apply", json={"job": j1, "choices": ch}).status_code == 200
     assert client.post("/api/apply", json={"job": j2, "choices": ch}).status_code == 200
     assert np.array_equal(_composite(p1), _composite(p2))
@@ -177,7 +177,7 @@ class Faux:
         self.jobs, self.ranges, self.appliques, self.restaures = {}, [], [], []
         self.sans_texte, self.en_erreur = set(sans_texte), set(en_erreur)
 
-    def masque(self, path, png=None):
+    def detecter(self, path, opts, png=None):
         return None if path in self.sans_texte and png is None else np.ones((4, 4), np.uint8)
 
     def generer(self, path, masque, reglages, sur_id):
@@ -191,7 +191,7 @@ class Faux:
 
     def appliquer(self, jid, dest):
         self.appliques.append(jid); self.jobs[jid]["libere"] = True
-        return dict(zones=2, copie=None)
+        return dict(zones=2, bulles=1, copie=None)
 
     def restaurer(self, jid, dossier):
         self.restaures.append(jid); return os.path.isdir(dossier)
@@ -200,7 +200,7 @@ class Faux:
         self.jobs[jid]["annuler"] = True
 
     def file(self, dossier):
-        return FA.FileAttente(str(dossier), self.masque, self.generer, self.ranger, self.appliquer,
+        return FA.FileAttente(str(dossier), self.detecter, self.generer, self.ranger, self.appliquer,
                               self.restaurer, self.jobs.get, self.annuler_job)
 
 
@@ -277,7 +277,7 @@ def test_file_annuler_et_retirer(tmp_path):
     assert not os.path.exists(tmp_path / eid) and [x["id"] for x in f.etat()] == [eid2]
 
 
-# ---------------- file d'attente (avec l'app, faux modeles) ----------------
+# ---------------- file d'attente (avec l'app, mode bulles : sans modele) ----------------
 def _attendre_chapitre(client, eid):
     for _ in range(400):
         e = next(x for x in client.get("/api/file").json()["entrees"] if x["id"] == eid)
@@ -287,36 +287,35 @@ def _attendre_chapitre(client, eid):
     raise AssertionError("chapitre bloque")
 
 
-def test_api_file_appliquer(client, tmp_path, monkeypatch):
-    _faux_modeles(monkeypatch, [])
+def test_api_file_appliquer(client, tmp_path):
     p = _psd_bulle(str(tmp_path / "p.psd")); out = tmp_path / "sortie"; out.mkdir()
     r = client.post("/api/file", json={"paths": [p], "masques": {p: _png(400, 600, [95, 195, 305, 235])},
-                                       "qualite": "rapide", "mode": "appliquer", "dest": str(out)})
+                                       "qualite": "bulles", "mode": "appliquer", "dest": str(out)})
     e = _attendre_chapitre(client, r.json()["id"])
     assert e["etat"] == "terminée" and e["pages"][0]["etat"] == "enregistrée", e
-    assert (_composite(p)[205:225, 110:290] == 40).all() and (out / "p.psd").is_file()
+    assert (_composite(p)[205:225, 110:290] == 255).all() and (out / "p.psd").is_file()
 
 
 def test_api_file_preparer_puis_appliquer(client, tmp_path, monkeypatch):
-    """Masque envoye, calque "masque" du PSD, et page sans masque (ignoree)."""
     import app
-    _faux_modeles(monkeypatch, [])
-    p1, p2, p3 = (_psd_bulle(str(tmp_path / f"{i}.psd")) for i in (1, 2, 3))
-    psd = PSDImage.open(p2); mk = Image.new("RGBA", (400, 600), (0, 0, 0, 0))
-    ImageDraw.Draw(mk).rectangle([95, 195, 305, 235], fill=(255, 0, 0, 255))
-    psd.append(PixelLayer.frompil(mk, psd, "masque", 0, 0)); psd.save(p2)
-    r = client.post("/api/file", json={"paths": [p1, p2, p3], "masques": {p1: _png(400, 600, [95, 195, 305, 235])},
-                                       "qualite": "rapide", "mode": "preparer"})
+    app.DETECT_CACHE.clear()
+    p1, p2 = _psd_bulle(str(tmp_path / "1.psd")), _psd_bulle(str(tmp_path / "2.psd"))
+    t = np.zeros((600, 400), np.uint8); t[198:233, 98:303] = 255
+    monkeypatch.setattr(M, "detect_text", lambda base, sfx=False, **k: t.copy())    # p2 : detection
+    monkeypatch.setattr(M, "detect_tags", lambda base: (np.zeros_like(t), 0))
+    r = client.post("/api/file", json={"paths": [p1, p2], "masques": {p1: _png(400, 600, [95, 195, 305, 235])},
+                                       "qualite": "bulles", "mode": "preparer"})
     e = _attendre_chapitre(client, r.json()["id"])
-    assert [x["etat"] for x in e["pages"]] == ["prête", "prête", "rien"], e
+    assert [x["etat"] for x in e["pages"]] == ["prête", "prête"], e
     avant = _composite(p1)
     jid = e["pages"][0]["job"]
-    assert os.path.isfile(os.path.join(app.ATTENTE_DIR, e["id"], jid, "zone0.npz"))
+    assert os.path.isfile(os.path.join(app.ATTENTE_DIR, e["id"], jid, "bulles.npz"))
+    assert client.get(f"/api/job/{jid}/bulles.png").status_code == 200
     assert np.array_equal(_composite(p1), avant)                        # rien n'est ecrit avant le choix
-    assert client.post("/api/apply", json={"job": jid, "choices": {"0": 2}}).status_code == 200
-    assert (_composite(p1)[205:225, 110:290] == 80).all()
+    assert client.post("/api/apply", json={"job": jid, "choices": {"bulles": 1}}).status_code == 200
+    assert (_composite(p1)[205:225, 110:290] == 255).all()
     e = client.get("/api/file").json()["entrees"][0]
-    assert [x["etat"] for x in e["pages"]] == ["enregistrée", "prête", "rien"]
+    assert [x["etat"] for x in e["pages"]] == ["enregistrée", "prête"]
     assert client.delete(f"/api/file/{e['id']}").status_code == 200
     assert not os.path.exists(os.path.join(app.ATTENTE_DIR, e["id"]))
 

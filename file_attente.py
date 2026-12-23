@@ -1,7 +1,7 @@
 """File d'attente : des chapitres entiers traites l'un apres l'autre par le serveur, sans le navigateur.
 
 On ajoute un chapitre (une liste de PSD + les reglages du moment) et on peut fermer l'onglet : la nuit, le serveur
-genere chaque page qui a un masque (envoye avec le chapitre, ou calque "masque" du PSD), puis selon le mode :
+detecte (sauf pour les pages dont le masque a ete envoye avec le chapitre), genere, puis selon le mode :
   - "preparer"  : les versions de chaque page sont rangees sur disque ; le lendemain, on ouvre le chapitre dans
                   l'app et on choisit les versions comme d'habitude ;
   - "appliquer" : la version 1 de chaque zone est ecrite directement dans le PSD (et copiee dans le dossier de
@@ -10,7 +10,7 @@ A la fin d'un chapitre, une notification Windows est affichee (CLEAN_NOTIF=0 pou
 L'etat est enregistre dans file_attente/etat.json : apres un redemarrage de l'app, les pages preparees restent
 disponibles et un chapitre interrompu peut etre relance.
 
-Le travail sur chaque page (masque, generation, rangement, application) est fourni par app.py : ce module ne
+Le travail sur chaque page (detection, generation, rangement, application) est fourni par app.py : ce module ne
 gere que l'ordre, l'etat et la persistance."""
 import json, os, shutil, subprocess, threading, time, uuid
 from xml.sax.saxutils import escape
@@ -19,12 +19,12 @@ ETATS_FINIS = ("terminée", "annulée", "interrompue")
 
 
 class FileAttente:
-    def __init__(self, dossier, masque, generer, ranger, appliquer, restaurer, etat_job, annuler_job):
-        """masque(path, png) -> masque ou None ; generer(path, masque, reglages) -> id de generation, au retour
+    def __init__(self, dossier, detecter, generer, ranger, appliquer, restaurer, etat_job, annuler_job):
+        """detecter(path, opts) -> masque ou None ; generer(path, masque, reglages) -> id de generation, au retour
         elle est finie ; ranger(jid, dossier) ; appliquer(jid, dest) -> dict ; restaurer(jid, dossier) -> bool ;
         etat_job(jid) -> dict ou None ; annuler_job(jid)."""
         self.dossier = dossier
-        self.lire_masque, self.generer, self.ranger, self.appliquer = masque, generer, ranger, appliquer
+        self.detecter, self.generer, self.ranger, self.appliquer = detecter, generer, ranger, appliquer
         self.restaurer, self.etat_job, self.annuler_job = restaurer, etat_job, annuler_job
         self.entrees = []
         self.lock = threading.RLock()
@@ -48,7 +48,7 @@ class FileAttente:
             if e["etat"] == "en cours":           # l'app a ete fermee pendant le travail
                 e["etat"] = "interrompue"; e["fin"] = time.time()
             for pg in e["pages"]:
-                if pg["etat"] in ("détection", "préparation", "génération"):
+                if pg["etat"] in ("détection", "génération"):
                     pg["etat"] = "en attente"; pg["message"] = "interrompue"
                 if pg["etat"] == "prête" and not self.restaurer(pg["job"], self._dossier_job(e, pg["job"])):
                     pg["etat"] = "erreur"; pg["message"] = "résultats introuvables"
@@ -77,7 +77,7 @@ class FileAttente:
 
     # ---------- commandes ----------
     def ajouter(self, paths, reglages, masques=None, nom=""):
-        """reglages : qualite, prompt, prompt_auto, mode ("preparer"/"appliquer"), dest.
+        """reglages : opts (detection), qualite, prompt, prompt_auto, mode ("preparer"/"appliquer"), dest.
         masques : {path: PNG (bytes)} des pages dont le masque est deja fait."""
         e = dict(id=uuid.uuid4().hex[:8], nom=nom or _nom_chapitre(paths), cree=time.time(), debut=None, fin=None,
                  etat="en attente", reglages=reglages, message="",
@@ -194,13 +194,13 @@ class FileAttente:
             if pg["etat"] != "en attente":
                 continue
             with self.lock:
-                self.courant = (e, pg); pg["etat"] = "préparation"; pg["message"] = ""; pg["job"] = None
+                self.courant = (e, pg); pg["etat"] = "détection"; pg["message"] = ""; pg["job"] = None
                 self._sauver()
             t0 = time.time()
             try:
                 masque = self._masque(e, i, pg)
                 if masque is None:
-                    pg["etat"] = "rien"; pg["message"] = "pas de masque"
+                    pg["etat"] = "rien"; pg["message"] = "aucun texte détecté"
                     continue
                 if e.get("annuler"):
                     pg["etat"] = "annulée"
@@ -214,7 +214,7 @@ class FileAttente:
                 elif r.get("mode") == "appliquer":
                     res = self.appliquer(jid, r.get("dest", ""))
                     pg["etat"] = "enregistrée"
-                    pg["message"] = f"{res['zones']} zone(s)" + (" · copiée" if res.get("copie") else "")
+                    pg["message"] = f"{res['zones']} zone(s), {res['bulles']} bulle(s)" + (" · copiée" if res.get("copie") else "")
                 else:
                     self.ranger(jid, self._dossier_job(e, jid))
                     pg["etat"] = "prête"; pg["message"] = j.get("message", "")
@@ -238,8 +238,8 @@ class FileAttente:
         f = os.path.join(self._dossier_entree(e), f"masque{i}.png")
         if pg.get("masque") and os.path.isfile(f):
             with open(f, "rb") as fh:
-                return self.lire_masque(pg["path"], fh.read())
-        return self.lire_masque(pg["path"])
+                return self.detecter(pg["path"], e["reglages"].get("opts", {}), png=fh.read())
+        return self.detecter(pg["path"], e["reglages"].get("opts", {}))
 
     def _finir(self, e, etat, notifier=True):
         e["etat"] = etat; e["fin"] = time.time(); e.pop("annuler", None)

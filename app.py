@@ -1,6 +1,7 @@
-"""App web locale de nettoyage de texte. Lancer avec lancer_app.bat puis ouvrir http://127.0.0.1:7861"""
+"""App web locale de nettoyage de texte. Lancer avec lancer_app.bat puis ouvrir http://127.0.0.1:7860"""
 import base64, io, json, os, re, shutil, threading, time, uuid, webbrowser
 import numpy as np
+import cv2
 from PIL import Image
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
@@ -84,7 +85,7 @@ def perf():
 
 @app.get("/api/info")
 def info():
-    return {"qualites": M.QUALITES, "gpu": M.torch.cuda.get_device_name(0) if M.torch.cuda.is_available() else None}
+    return {"tout_sdxl": True, "qualites": M.QUALITES, "gpu": M.torch.cuda.get_device_name(0) if M.torch.cuda.is_available() else None}
 
 
 @app.get("/api/list")
@@ -201,6 +202,93 @@ def mask_png(m):
     return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
 
 
+@app.get("/api/ignore")
+def get_ignore():
+    return {"text": M.read_ignore()}
+
+
+class IgnoreReq(BaseModel):
+    text: str
+
+
+@app.post("/api/ignore")
+def set_ignore(r: IgnoreReq):
+    with open(M.IGNORE_FILE, "w", encoding="utf-8") as f:
+        f.write(r.text)
+    return {"ok": True, "n": len(M.ignore_list())}
+
+
+class DetectReq(BaseModel):
+    path: str
+    texte: bool = True
+    sfx: bool = False
+    tags: bool = True
+    bulles: bool = False   # ne garder que le texte des bulles blanches
+
+
+DETECT_LOCK = threading.Lock()   # une seule detection a la fois (CPU : reseau + OCR)
+DETECT_CACHE = OrderedDict()     # cle -> resultat ; une page deja detectee n'est pas redetectee
+DETECT_CACHE_MAX = 64
+
+
+def _cle_detection(r):
+    """Tout ce qui influence le resultat : fichier (et sa date), options, liste 'ne pas effacer', tags."""
+    import hashlib
+    h = hashlib.sha1(M.read_ignore().encode("utf-8"))
+    if os.path.isdir(M.TAGS_DIR):
+        for f in sorted(os.listdir(M.TAGS_DIR)):
+            st = os.stat(os.path.join(M.TAGS_DIR, f)); h.update(f"{f}{st.st_size}{st.st_mtime}".encode())
+    return (os.path.abspath(r.path), os.path.getmtime(r.path), r.texte, r.sfx, r.tags, r.bulles, h.hexdigest())
+
+
+@app.post("/api/detect")
+def detect(r: DetectReq):
+    if not os.path.isfile(r.path):
+        raise HTTPException(404, "Fichier introuvable")
+    cle = _cle_detection(r)
+    with DETECT_LOCK:  # si la meme page est deja en cours de detection, on attend son resultat ici
+        if cle in DETECT_CACHE:
+            DETECT_CACHE.move_to_end(cle)
+            return DETECT_CACHE[cle] | {"cache": True}
+        p = profil.Profil("detection", r.path, sfx=r.sfx, tags=r.tags, texte=r.texte, bulles=r.bulles); profil.activer(p)
+        try:
+            res = _detect(r, p)
+        finally:
+            profil.desactiver(); p.fin()
+        DETECT_CACHE[cle] = res
+        while len(DETECT_CACHE) > DETECT_CACHE_MAX:
+            DETECT_CACHE.popitem(last=False)
+        return res
+
+
+def _detect(r, p):
+    base = get_doc(r.path)["base"]
+    H, W = base.shape[:2]
+    m = np.zeros((H, W), np.uint8); n = nt = 0
+    tg, nt = M.detect_tags(base)
+    t = None
+    if r.texte or r.sfx or r.bulles or r.tags:   # "bulles blanches" suffit a lancer la detection du texte
+        t = M.detect_text(base, sfx=r.sfx)
+    if r.tags and not r.bulles and t is not None:
+        # tags qu'aucun modele d'image ne reconnait : le texte du site, et tout le cartouche colore autour
+        tc, nc = M.tags_par_couleur(base, t, deja=tg)
+        tg = np.maximum(tg, tc); nt += nc
+    if r.texte or r.sfx or r.bulles:
+        # le texte qui fait partie d'un tag (ex. "Crescent Moon") depend de la case Tags, pas Texte
+        t[M.cv2.dilate(tg, np.ones((31, 31), np.uint8)) > 0] = 0
+        if r.bulles:
+            t = M.bulles_blanches(base, t)
+        if t.any():
+            _, n = M.ndimage.label(M.cv2.dilate(t, np.ones((25, 25), np.uint8)))
+        m = np.maximum(m, t)
+    if r.tags and not r.bulles:   # les tags sont sur le dessin, jamais dans une bulle
+        m = np.maximum(m, tg)
+    else:
+        nt = 0
+    p.compte("zones_detectees", int(n)); p.compte("tags", int(nt))
+    return {"mask": mask_png(m) if m.any() else None, "zones": int(n), "tags": int(nt), "w": W, "h": H}
+
+
 @app.get("/api/image")
 def image(path: str, v: float = 0):
     return jpeg(get_doc(path)["base"], 92)
@@ -211,7 +299,9 @@ class GenReq(BaseModel):
     mask: str
     qualite: str = "normal"
     prompt: str = ""
-    prompt_auto: bool = False   # champ Decor vide : decrire le decor de chaque zone
+    prompt_auto: bool = False   # champ Decor vide : decrire le decor de chaque zone (Florence-2)
+    systeme_ia: bool = True
+    tout_sdxl: bool = False
 
 
 class Annule(Exception):
@@ -219,7 +309,7 @@ class Annule(Exception):
 
 
 def _preparer(base, z, zi, auto, j):
-    """Fil processeur : LaMa pre-remplit la zone, puis (si demande) le tagger decrit son decor."""
+    """Fil processeur : LaMa pre-remplit la zone, puis (si demande) Florence-2 decrit son decor."""
     prep = M.prepare_zone(base, z, zi)
     leg = None
     if auto and not j.get("annuler"):
@@ -230,19 +320,38 @@ def _preparer(base, z, zi, auto, j):
     return prep, leg
 
 
-def run_job(jid, path, mask, qualite, prompt, prompt_auto=False):
+def run_job(jid, path, mask, qualite, prompt, prompt_auto=False, systeme_ia=True, tout_sdxl=False):
     j = JOBS[jid]
-    j["reglages"] = dict(qualite=qualite, prompt=prompt, prompt_auto=prompt_auto)
+    j["reglages"] = dict(qualite=qualite, prompt=prompt, prompt_auto=prompt_auto, systeme_ia=systeme_ia)
     p = profil.Profil("generation", path, qualite=qualite); profil.activer(p)
     cpu = None
     try:
+        if qualite == "bulles":  # bulles blanches seulement : remplissage direct, ni LaMa ni GPU
+            base = get_doc(path)["base"]
+            fill, A, nb, _ = M.classer_bulles(base, mask, blanches=True)[1]
+            b = M.finir_bulles(base, (fill, A, nb, []))
+            if not b:
+                raise ValueError("Aucune bulle blanche dans le masque.")
+            j["bulles"] = b; j["nbulles"] = b["count"]
+            j["state"] = "fini"; j["message"] = f"{b['count']} bulle(s) blanche(s) nettoyée(s)"
+            return
         with M.GPU_LOCK:
             base = get_doc(path)["base"]
-            zs = M.zones(mask)
-            if not zs:
+            if tout_sdxl:
+                art, bulles = mask, None
+            else:
+                art, etat = M.classer_bulles(base, mask, systeme_ia=systeme_ia)
+                bulles = M.finir_bulles(base, etat)
+                del etat
+            if bulles:
+                j["bulles"] = bulles
+                j["nbulles"] = bulles["count"]
+            zs = M.zones(art)
+            if not zs and not bulles:
                 raise ValueError("Le masque est vide : peins d'abord sur les textes à effacer.")
-            j["message"] = "Chargement de l'IA…"
-            M.pipe(); M.lama()
+            if zs:
+                j["message"] = "Chargement de l'IA…"
+                M.pipe(); M.lama()
             n = M.QUALITES[qualite]["variantes"]
             seeds = list(range(1, n + 1))
             j["total"] = len(zs) * n * M.steps_per_variant(qualite)
@@ -293,10 +402,10 @@ def _masque_png_brut(png, H, W):
     return ((a > 10) * 255).astype(np.uint8)
 
 
-def creer_job(path, mask, qualite, prompt="", prompt_auto=False, fil=True, sur_id=None):
+def creer_job(path, mask, qualite, prompt="", prompt_auto=False, fil=True, sur_id=None, systeme_ia=True, tout_sdxl=False):
     """Enregistre une generation et la lance (dans un fil, ou ici meme si fil=False). Renvoie son id.
     sur_id(jid) est appele des que l'id existe (avant la generation, utile si fil=False)."""
-    if qualite not in M.QUALITES:
+    if qualite not in M.QUALITES and qualite != "bulles":
         raise HTTPException(400, "Qualité inconnue")
     jid = uuid.uuid4().hex[:10]
     # une nouvelle generation de la page remplace les precedentes (terminees) : leurs images ne sont plus
@@ -306,8 +415,8 @@ def creer_job(path, mask, qualite, prompt="", prompt_auto=False, fil=True, sur_i
                 and old.get("regen", {}).get("state") != "en cours"):
             _liberer(old)
     JOBS[jid] = dict(state="en cours", message="En attente du GPU…", done=0, total=1, eta=None,
-                     zones=[], data=[], path=path)
-    args = (jid, path, mask, qualite, prompt, prompt_auto)
+                     zones=[], data=[], path=path, bulles=None, nbulles=0)
+    args = (jid, path, mask, qualite, prompt, prompt_auto, systeme_ia, tout_sdxl)
     if sur_id:
         sur_id(jid)
     if fil:
@@ -319,15 +428,16 @@ def creer_job(path, mask, qualite, prompt="", prompt_auto=False, fil=True, sur_i
 
 @app.post("/api/generate")
 def generate(r: GenReq):
-    if r.qualite not in M.QUALITES:
+    if r.qualite not in M.QUALITES and r.qualite != "bulles":
         raise HTTPException(400, "Qualité inconnue")
     H, W = get_doc(r.path)["base"].shape[:2]
-    return {"job": creer_job(r.path, masque_de_png(r.mask, H, W), r.qualite, r.prompt, r.prompt_auto)}
+    return {"job": creer_job(r.path, masque_de_png(r.mask, H, W), r.qualite, r.prompt, r.prompt_auto,
+                             systeme_ia=r.systeme_ia, tout_sdxl=r.tout_sdxl)}
 
 
 # ---------- resultats stockes sur disque ----------
 # Une generation lancee par la file d'attente est rangee sur disque des qu'elle est finie (une page = plusieurs
-# centaines de Mo de variantes en memoire) : j["data"][zi] ne garde alors que la position et le
+# centaines de Mo de variantes en memoire) : j["data"][zi] et j["bulles"] ne gardent alors que la position et le
 # chemin d'un .npz, relu a la demande (vignette, application).
 
 def stocker_job(jid, dossier):
@@ -341,8 +451,14 @@ def stocker_job(jid, dossier):
         f = os.path.join(dossier, f"zone{zi}.npz")
         np.savez_compressed(f, crop=z["crop"], alpha=z["alpha"], **{f"s{s}": v for s, v in z["res"].items()})
         data.append(dict(x=z["x"], y=z["y"], side=z["side"], seeds=list(z["res"]), fichier=f))
-    j["data"], j["dossier"] = data, dossier
-    meta = {k: j[k] for k in ("state", "message", "done", "total", "zones", "path", "data")}
+    b = j["bulles"]
+    if b and "fichier" not in b:
+        f = os.path.join(dossier, "bulles.npz")
+        np.savez_compressed(f, rgb=b["rgb"], alpha=b["alpha"])
+        b = dict(x=b["x"], y=b["y"], w=b["alpha"].shape[1], h=b["alpha"].shape[0], count=b["count"], fichier=f)
+    j["data"], j["bulles"], j["dossier"] = data, b, dossier
+    meta = {k: j[k] for k in ("state", "message", "done", "total", "zones", "nbulles", "path", "data", "bulles")}
+    meta["forcees"] = j.get("forcees", [])
     meta["reglages"] = j.get("reglages", {})
     tmp = os.path.join(dossier, "job.json.tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
@@ -375,9 +491,76 @@ def _graines(j, zi):
     return z["seeds"] if "fichier" in z else list(z["res"])
 
 
+def _bulles(j):
+    b = j["bulles"]
+    if not b or "fichier" not in b:
+        return b
+    with np.load(b["fichier"]) as d:
+        return dict(b, rgb=d["rgb"], alpha=d["alpha"])
+
+
+def _boite_bulles(b):
+    if "fichier" in b:
+        return dict(x=b["x"], y=b["y"], w=b["w"], h=b["h"])
+    return dict(x=b["x"], y=b["y"], w=b["alpha"].shape[1], h=b["alpha"].shape[0])
+
+
+def _regions(j):
+    """Regroupe les lettres et lignes proches en nettoyages indépendants."""
+    if "_regions" not in j:
+        b = _bulles(j)
+        if not b:
+            return None, []
+        a = (b["alpha"] > 0.02).astype(np.uint8)
+        dil = cv2.dilate(a, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (31, 31)))
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(dil, connectivity=8)
+        regions = []
+        for x, y, w, h, area in stats[1:]:
+            regions.append(dict(x=int(x), y=int(y), w=int(w), h=int(h)))
+        j["_regions"] = labels, regions
+    return j["_regions"]
+
+
+def _region(j, i, b=None):
+    labels, regions = _regions(j)
+    if labels is None or not 0 <= i < len(regions):
+        raise HTTPException(404, "Nettoyage introuvable")
+    b = b or _bulles(j); r = regions[i]
+    x, y, w, h = (r[k] for k in ("x", "y", "w", "h"))
+    a = b["alpha"][y:y+h, x:x+w] * (labels[y:y+h, x:x+w] == i+1)
+    return b["x"]+x, b["y"]+y, b["rgb"][y:y+h, x:x+w], a
+
+
+def _liste_regions(j):
+    _, rs = _regions(j)
+    if not rs:
+        return []
+    b = _boite_bulles(j["bulles"])
+    return [dict(r, x=r["x"]+b["x"], y=r["y"]+b["y"], ia=i in j.get("forcees", []))
+            for i, r in enumerate(rs)]
+
+
+def _patch_bulles(j, choices):
+    """Respecte les choix individuels, avec compatibilité pour le choix global."""
+    if not j.get("bulles"):
+        return []
+    if not any(str(k).startswith("b:") for k in choices):
+        if not int(choices.get("bulles", 0)):
+            return []
+        b = _bulles(j)
+        if not j.get("forcees"):
+            return [(b["x"], b["y"], b["rgb"], b["alpha"])]
+    out = []; b = _bulles(j)
+    for i, _ in enumerate(_liste_regions(j)):
+        if i not in j.get("forcees", []) and int(choices.get(f"b:{i}", choices.get("bulles", 1))):
+            out.append(_region(j, i, b))
+    return out
+
+
 def _liberer(j):
     """Libere les images d'une generation (garde l'etat et les mesures)."""
-    j["data"] = []; j["libere"] = True
+    j["data"] = []; j["bulles"] = None; j["libere"] = True
+    j.pop("_regions", None)
     if j.get("dossier"):
         shutil.rmtree(j.pop("dossier"), ignore_errors=True)
 
@@ -387,11 +570,55 @@ def job(jid: str):
     j = JOBS.get(jid) or {}
     if not j:
         raise HTTPException(404)
-    out = {k: j[k] for k in ("state", "message", "done", "total", "eta", "zones")}
+    out = {k: j[k] for k in ("state", "message", "done", "total", "eta", "zones", "nbulles")}
     for k in ("perf", "avert", "regen"):
         if j.get(k):
             out[k] = j[k]
+    if j["bulles"]:
+        out["bulles_box"] = _boite_bulles(j["bulles"])
+        if j["state"] == "fini" and not j.get("libere"):
+            out["regions"] = _liste_regions(j)
     return out
+
+
+@app.get("/api/job/{jid}/bulles.png")
+def job_bulles(jid: str):
+    j = JOBS.get(jid)
+    if not j or not j.get("bulles"):
+        raise HTTPException(404, "Résultat introuvable (déjà appliqué ou remplacé)")
+    b = _bulles(j)
+    rgba = np.dstack([np.clip(b["rgb"], 0, 255).astype(np.uint8), (b["alpha"] * 255).astype(np.uint8)])
+    buf = io.BytesIO(); Image.fromarray(rgba, "RGBA").save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/job/{jid}/region/{ri}/{version}.jpg")
+def region_image(jid: str, ri: int, version: int):
+    j = JOBS.get(jid)
+    if not j or not j.get("bulles"):
+        raise HTTPException(404)
+    x, y, rgb, a = _region(j, ri)
+    base = get_doc(j["path"])["base"][y:y+a.shape[0], x:x+a.shape[1]]
+    return jpeg(M.apercu(rgb, base, a) if version else base)
+
+
+@app.get("/api/job/{jid}/bulles_selection.png")
+def bulles_selection(jid: str, exclure: str = ""):
+    j = JOBS.get(jid)
+    if not j or not j.get("bulles"):
+        raise HTTPException(404)
+    try:
+        excluded = {int(i) for i in exclure.split(",") if i}
+    except ValueError:
+        raise HTTPException(400)
+    b = _bulles(j)
+    alpha = b["alpha"].copy()
+    labels, _ = _regions(j)
+    for i in excluded | set(j.get("forcees", [])):
+        alpha[labels == i+1] = 0
+    rgba = np.dstack([np.clip(b["rgb"], 0, 255).astype(np.uint8), np.uint8(alpha * 255)])
+    buf = io.BytesIO(); Image.fromarray(rgba, "RGBA").save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/job/{jid}/{zi}/{seed}.jpg")
@@ -416,31 +643,59 @@ def job_patch(jid: str, zi: int, seed: int):
 
 
 class RegenReq(BaseModel):
-    index: int   # zone a relancer
+    type: str  # zone ou region
+    index: int
 
 
-def _regenerer(jid, index):
-    """Six variantes de plus pour une zone, en qualite Max ; les anciennes sont gardees."""
+def _regenerer(jid, type_, index):
     j = JOBS[jid]
     r = j["regen"]
     try:
         base = get_doc(j["path"])["base"]
-        prompt = j["zones"][index].get("prompt", j.get("reglages", {}).get("prompt", ""))
-        old = _zone(j, index)
-        cm = (old["alpha"] > 0.02).astype(np.uint8) * 255
-        start = max(_graines(j, index), default=0) + 1
+        prompt = j.get("reglages", {}).get("prompt", "")
+        if type_ == "zone":
+            info = j["zones"][index]
+            prompt = info.get("prompt", prompt)
+            old = _zone(j, index)
+            x, y, side = old["x"], old["y"], old["side"]
+            cm = (old["alpha"] > 0.02).astype(np.uint8) * 255
+            zs = [(x, y, side, cm)]
+        else:
+            x, y, rgb, a = _region(j, index)
+            mask = np.zeros(base.shape[:2], np.uint8)
+            h, w = a.shape
+            mask[y:y+h, x:x+w] = (a > 0.15).astype(np.uint8) * 255
+            zs = M.zones(mask)
+        if not zs:
+            raise ValueError("Aucun masque à régénérer")
+        result = []
         with M.GPU_LOCK:
-            r["message"] = "Six versions de plus…"
-            _, _, versions = M.generate_zone(base, (old["x"], old["y"], old["side"], cm), list(range(start, start + 6)),
-                                             "max", prompt, on_step=lambda: r.update(done=r["done"] + 1))
-        with REGEN_LOCK:   # publiees seulement quand elles sont toutes pretes
-            z = dict(old, res={**old["res"], **versions})
-            z.pop("fichier", None)   # reecrire aussi les nouvelles variantes si le resultat etait sur disque
-            j["data"][index] = z
-            j["zones"][index]["seeds"] = list(z["res"])
+            for z in zs:
+                seeds = list(range(1, 7))
+                if type_ == "zone":
+                    start = max(_graines(j, index), default=0) + 1
+                    seeds = list(range(start, start + 6))
+                r["message"] = f"Zone {len(result)+1}/{len(zs)}"
+                crop, alpha, versions = M.generate_zone(base, z, seeds, "max", prompt,
+                    on_step=lambda: r.update(done=r["done"] + 1))
+                result.append((z, crop, alpha, versions))
+        # Publier les variantes seulement quand toutes sont disponibles.
+        with REGEN_LOCK:
+            if type_ == "zone":
+                _, crop, alpha, versions = result[0]
+                old.update(res={**old["res"], **versions})
+                old.pop("fichier", None)  # réécrire aussi les nouvelles variantes si le résultat était sur disque
+                j["data"][index] = old
+                j["zones"][index]["seeds"] = list(old["res"])
+            else:
+                for z, crop, alpha, versions in result:
+                    x, y, side = z[:3]
+                    j["data"].append(dict(x=x, y=y, side=side, crop=crop, alpha=alpha, res=versions))
+                    j["zones"].append(dict(x=x, y=y, side=side, seeds=list(versions), decor=None, prompt=prompt))
+                j.setdefault("forcees", []).append(index)
             if j.get("dossier"):
                 stocker_job(jid, j["dossier"])
-            r.update(state="fini", message="Six nouvelles versions générées")
+            r.update(state="fini", message="Six variantes générées par zone")
     except Exception as e:
         r.update(state="erreur", message=str(e))
 
@@ -453,10 +708,16 @@ def regenerer(jid: str, req: RegenReq):
             raise HTTPException(404, "Résultat indisponible")
         if j["state"] != "fini" or j.get("regen", {}).get("state") == "en cours":
             raise HTTPException(409, "Une génération est déjà en cours")
-        if not 0 <= req.index < len(j["zones"]):
+        if req.type == "zone":
+            n = len(j["zones"])
+        elif req.type == "region":
+            n = len(_liste_regions(j))
+        else:
+            raise HTTPException(400, "Type inconnu")
+        if not 0 <= req.index < n or (req.type == "region" and req.index in j.get("forcees", [])):
             raise HTTPException(404, "Zone introuvable")
         j["regen"] = dict(state="en cours", done=0, message="En attente du GPU…")
-        threading.Thread(target=_regenerer, args=(jid, req.index), daemon=True).start()
+        threading.Thread(target=_regenerer, args=(jid, req.type, req.index), daemon=True).start()
     return {"ok": True}
 
 
@@ -488,9 +749,12 @@ def zip_files(paths: str):
 
 
 def choix_par_defaut(jid):
-    """Version 1 de chaque zone : ce que la file d'attente applique sans intervention."""
+    """Version 1 de chaque zone, bulles comprises : ce que la file d'attente applique sans intervention."""
     j = JOBS[jid]
-    return {str(zi): z["seeds"][0] for zi, z in enumerate(j["zones"]) if z["seeds"]}
+    ch = {str(zi): z["seeds"][0] for zi, z in enumerate(j["zones"]) if z["seeds"]}
+    if j["bulles"]:
+        ch["bulles"] = 1
+    return ch
 
 
 def appliquer_job(jid, choices, dest=""):
@@ -502,6 +766,9 @@ def appliquer_job(jid, choices, dest=""):
     if j.get("state") != "fini" or j.get("regen", {}).get("state") == "en cours":
         raise HTTPException(409, "La génération n'est pas terminée")
     patches = []
+    bp = _patch_bulles(j, choices)
+    avec_bulles = bool(bp)
+    patches.extend(bp)
     for zi in range(len(j["data"])):
         s = int(choices.get(str(zi), 0))
         if s:
@@ -521,6 +788,7 @@ def appliquer_job(jid, choices, dest=""):
         profil.desactiver(); p.fin()
     with CACHE_LOCK:
         CACHE.pop(j["path"], None)
+    nbulles = j["nbulles"]
     _liberer(j)  # ecrit dans le PSD : les images de cette generation ne servent plus
     copied = None
     if dest:
@@ -528,7 +796,8 @@ def appliquer_job(jid, choices, dest=""):
         if os.path.abspath(copied) != os.path.abspath(j["path"]):
             shutil.copy2(j["path"], copied)
         _a_recuperer(j["path"], False)
-    return {"ok": True, "zones": len(patches), "copie": copied}
+    nz = len(patches) - len(bp)
+    return {"ok": True, "zones": nz, "bulles": nbulles if avec_bulles else 0, "copie": copied}
 
 
 @app.post("/api/apply")
@@ -544,17 +813,25 @@ _FILE = None
 _FILE_LOCK = threading.Lock()
 
 
-def _masque_page(path, png=None):
-    """Masque d'une page pour la file : celui envoye par la page s'il existe, sinon le calque "masque"
-    du PSD. None si vide."""
+def _masque_page(path, opts, png=None):
+    """Masque d'une page pour la file : celui envoye par la page s'il existe, sinon la detection automatique
+    (options de la file) + le calque "masque" du PSD. None si vide."""
     d = get_doc(path)
-    m = _masque_png_brut(png, *d["base"].shape[:2]) if png else d["mask"]
-    return m if m is not None and m.any() else None
+    H, W = d["base"].shape[:2]
+    if png:
+        m = _masque_png_brut(png, H, W)
+    else:
+        champs = {k: bool(v) for k, v in (opts or {}).items() if k in ("texte", "sfx", "tags", "bulles")}
+        r = detect(DetectReq(path=path, **champs))
+        m = masque_de_png(r["mask"], H, W) if r["mask"] else np.zeros((H, W), np.uint8)
+        if d["mask"] is not None:
+            m = np.maximum(m, d["mask"])
+    return m if m.any() else None
 
 
 def _generer_page(path, mask, r, sur_id):
     return creer_job(path, mask, r.get("qualite", "normal"), r.get("prompt", ""), r.get("prompt_auto", False),
-                     fil=False, sur_id=sur_id)
+                     fil=False, sur_id=sur_id, systeme_ia=r.get("systeme_ia", True), tout_sdxl=r.get("tout_sdxl", False))
 
 
 def _annuler_job(jid, liberer=False):
@@ -574,7 +851,7 @@ def file_attente():
     with _FILE_LOCK:
         if _FILE is None:
             _FILE = FA.FileAttente(
-                ATTENTE_DIR, masque=_masque_page, generer=_generer_page, ranger=stocker_job,
+                ATTENTE_DIR, detecter=_masque_page, generer=_generer_page, ranger=stocker_job,
                 appliquer=lambda jid, dest: appliquer_job(jid, choix_par_defaut(jid), dest),
                 restaurer=restaurer_job, etat_job=JOBS.get, annuler_job=_annuler_job)
             _FILE.demarrer()
@@ -584,9 +861,12 @@ def file_attente():
 class FileReq(BaseModel):
     paths: list[str]
     masques: dict = {}          # chemin -> masque deja fait (PNG en data URL)
+    opts: dict = {}             # options de detection (texte, sfx, tags, bulles) pour les autres pages
     qualite: str = "normal"
     prompt: str = ""
     prompt_auto: bool = True
+    systeme_ia: bool = True
+    tout_sdxl: bool = False
     mode: str = "preparer"      # "preparer" (versions a choisir ensuite) ou "appliquer" (version 1 ecrite)
     dest: str = ""
     nom: str = ""
@@ -602,7 +882,7 @@ def file_ajouter(r: FileReq):
     paths = [p for p in r.paths if p.lower().endswith(".psd") and os.path.isfile(p)]
     if not paths:
         raise HTTPException(400, "Aucun PSD à traiter")
-    if r.qualite not in M.QUALITES:
+    if r.qualite not in M.QUALITES and r.qualite != "bulles":
         raise HTTPException(400, "Qualité inconnue")
     if r.mode not in ("preparer", "appliquer"):
         raise HTTPException(400, "Mode inconnu")
@@ -610,7 +890,8 @@ def file_ajouter(r: FileReq):
     if dest and not os.path.isdir(dest):
         raise HTTPException(400, f"Dossier de sortie introuvable : {dest}")
     masques = {p: base64.b64decode(u.split(",", 1)[1]) for p, u in r.masques.items() if p in paths and u}
-    reglages = dict(qualite=r.qualite, prompt=r.prompt, prompt_auto=r.prompt_auto, mode=r.mode, dest=dest)
+    reglages = dict(opts=r.opts, qualite=r.qualite, prompt=r.prompt, prompt_auto=r.prompt_auto,
+                    systeme_ia=r.systeme_ia, tout_sdxl=r.tout_sdxl, mode=r.mode, dest=dest)
     return {"id": file_attente().ajouter(paths, reglages, masques, r.nom)}
 
 
@@ -654,6 +935,7 @@ def purge_work():
 if __name__ == "__main__":
     purge_work()
     file_attente()   # reprend les chapitres en attente, recharge les pages preparees
+    threading.Thread(target=M.prechauffer_detection, daemon=True).start()
     if not os.environ.get("CLEAN_NO_BROWSER"):
-        threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:7861")).start()
-    uvicorn.run(app, host="127.0.0.1", port=7861, log_level="warning")
+        threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:7860")).start()
+    uvicorn.run(app, host="127.0.0.1", port=7860, log_level="warning")

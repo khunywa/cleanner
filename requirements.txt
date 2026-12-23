@@ -1,0 +1,24 @@
+# Dependances de Clean SDXL, hors PyTorch.
+# PyTorch s'installe a part, selon la carte graphique : installer.bat s'en charge (ROCm pour AMD, CUDA pour NVIDIA).
+# Versions minimales : celles avec lesquelles l'app est testee (Windows 11, Python 3.12).
+# Un paquet s'installe a part, SANS ses dependances (installer.bat le fait) :
+#   pip install --no-deps simple-lama-inpainting
+# simple-lama-inpainting exige numpy<2 et pillow<10 (contraintes perimees : il marche avec les versions
+# actuelles).
+
+fastapi>=0.115
+uvicorn>=0.30
+pydantic>=2.7
+psd-tools>=1.10
+numpy>=2.0
+pillow>=11.0
+scipy>=1.14
+psutil>=6.0
+opencv-python>=4.10
+onnxruntime>=1.20
+diffusers>=0.32
+huggingface-hub>=0.25       # telechargement du tagger (description automatique du decor)
+transformers>=4.45
+accelerate>=1.0
+pytest>=8.0
+httpx>=0.27                 # client de test de FastAPI

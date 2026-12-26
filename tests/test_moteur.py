@@ -656,6 +656,54 @@ def test_options_coreen_et_sfx(monkeypatch, cas, attendu):
         assert M.detect_text(base, **{o: True for o in options}).any() == efface, (cas, options)
 
 
+def _detecter_sans_bloc(monkeypatch, base, seg, lu, **options):
+    """Le detecteur voit les pixels du texte (seg) mais n'en fait aucun bloc."""
+    from moteur import detection, modeles
+    H, W = seg.shape
+    carte = np.zeros((1, 1, 1024, 1024), np.float32); carte[0, 0, :H, :W] = seg
+    monkeypatch.setattr(modeles, "DETECT_GPU", False)
+    monkeypatch.setattr(modeles, "detecteur_cpu", lambda: None)
+    monkeypatch.setattr(modeles, "passe_detecteur", lambda inp, gpu: (np.zeros((1, 1, 5), np.float32), carte))
+    monkeypatch.setattr(detection, "lire_bloc", lambda *a: lu)
+    monkeypatch.setattr(detection, "is_latin", lambda *a: [])
+    return M.detect_text(base, **options).any()
+
+
+def test_bulle_oubliee_par_le_detecteur(monkeypatch):
+    base, seg = _bloc("uni", 8, 40)
+    coreen = [("", 0.0), ("", 0.0)]
+    assert _detecter_sans_bloc(monkeypatch, base, seg, [("HELLO THERE", 0.99)])
+    assert not _detecter_sans_bloc(monkeypatch, base, seg, coreen)
+    assert _detecter_sans_bloc(monkeypatch, base, seg, coreen, coreen=True)
+    assert not _detecter_sans_bloc(monkeypatch, base, seg * 0.6, coreen, coreen=True)   # pas assez sur : dessin
+
+
+def test_sfx_oublie_par_le_detecteur(monkeypatch):
+    for fond in ("dessin", "uni"):
+        base, seg = _bloc(fond, 20, 120)
+        assert _detecter_sans_bloc(monkeypatch, base, seg, [], sfx=True), fond
+        assert not _detecter_sans_bloc(monkeypatch, base, seg, [], coreen=True), fond
+
+
+def test_petits_signes_sans_le_bord_de_la_bulle():
+    from moteur.detection import _petits_signes
+    base, seg = _bloc("uni", 8, 40)
+    base[134:138, 246:250] = base[134:138, 258:262] = 0      # deux points a la suite du texte
+    base[60:200, 330:334] = 0                                # bord de la bulle
+    base[102:106, 322:326] = 0                               # eclat pres du bord, loin des lettres
+    out = np.zeros(seg.shape, np.uint8)
+    _petits_signes(base, seg, (105, 98, 140, 44), out)
+    assert out[134:138, 246:250].all() and out[134:138, 258:262].all()
+    assert not out[:, 300:].any()
+
+
+def test_petits_caracteres_gardes():
+    from moteur.detection import _petits_caracteres
+    boite = lambda h: (100, 95, 200, h + 10)
+    assert _petits_caracteres(_bloc("uni", 5, 18)[1], *boite(18))        # credits
+    assert not _petits_caracteres(_bloc("uni", 8, 40)[1], *boite(40))    # dialogue
+
+
 def test_detection_cpu_si_gpu_occupe():
     with M.GPU_LOCK:   # une generation SDXL tient le GPU : la detection ne l'attend pas
         _, c = _detect_avec_compteurs(_page_texte())

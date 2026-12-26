@@ -22,7 +22,7 @@ Tout tourne sur ta machine : aucune image ne quitte ton PC.
   - Les autres calques, leurs masques et leurs réglages ne sont pas modifiés.
 - **Chapitre entier** : détecter, nettoyer et appliquer toutes les pages d'une liste, puis tout télécharger en `.zip`.
 - **File d'attente** : le serveur traite des chapitres entiers l'un après l'autre, onglet fermé (la nuit, par exemple), puis affiche une notification Windows.
-- **Textes protégés** : une liste de textes à ne jamais effacer (titres, logos, crédits), dans `models/ne_pas_effacer.txt`. Les dialogues coréens (japonais, chinois) ne sont effacés que si *Coréen* est coché, et les onomatopées que si *SFX* est coché.
+- **Textes protégés** : une liste de textes à ne jamais effacer (titres, logos, crédits), dans `models/ne_pas_effacer.txt`. Les dialogues coréens (japonais, chinois) ne sont effacés que si *Coréen* est coché, et les onomatopées que si *SFX* est coché. Les crédits coréens en petits caractères sont toujours gardés.
 
 ## Niveaux de qualité
 

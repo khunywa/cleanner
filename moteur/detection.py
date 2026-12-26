@@ -51,17 +51,24 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40, coreen=False):
             with etape("ocr"):
                 lignes = lire_bloc(base, *boxes[i])
             blocs.append((boxes[i], scores[i], lignes, langue(lignes)))
-    langues = [l for _, sc, _, l in blocs if sc >= 0.6]
+    oublies, sfx_unis = _blocs_oublies(base, seg, [b[0] for b in blocs])
+    blocs += oublies
+    bulles = []   # blocs effaces poses sur un fond uni : on y cherche aussi les petits signes ("...", "!")
+    # langue de la page, pour les blocs qui ne disent rien par eux-memes : d'apres les blocs surs, sinon d'apres tous
+    langues = [l for _, sc, _, l in blocs if sc >= 0.6 and l] or [l for *_, l in blocs if l]
     page_latine = langues.count("latin") >= langues.count("autre")
     for (bx, by, bw, bh), score, lignes, lang in blocs:
         latin = lang == "latin" or (page_latine and (lang is None or _latin_douteux(lignes)))
-        dessine, uni = (False, 0.0) if lang == "latin" else genre_bloc(base, seg, bx, by, bw, bh, score)
+        dessine, uni = genre_bloc(base, seg, bx, by, bw, bh, score)
+        dessine = (dessine or [bx, by, bw, bh] in sfx_unis or _sfx_isole(seg, bx, by, bw, bh, score, lignes)) \
+            and lang != "latin"
         if dessine:
-            ok = sfx and score >= 0.3
+            ok = sfx and (score >= 0.3 or _surete(seg, bx, by, bw, bh) >= OUBLI_SUR)
         elif latin:
             ok = score >= 0.6 and not _dans_la_liste(lignes, ign)
         else:  # coreen, japonais, chinois : un bloc incertain ne compte que s'il est pose sur un fond uni (bulle)
-            ok = coreen and (score >= 0.6 or uni >= FOND_UNI)
+            ok = (coreen and (score >= 0.6 or uni >= FOND_UNI)
+                  and not _petits_caracteres(seg, bx, by, bw, bh))
         if not ok and score < 0.6 and (dessine or latin or uni < FOND_UNI):
             # bloc incertain = SFX coreen OU titre stylise (SOUND SWORD!, IRON CROW!...) : on relit plus large,
             # et on garde seulement les lignes ou l'OCR trouve un vrai mot en alphabet latin
@@ -78,13 +85,19 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40, coreen=False):
         if ok:
             x0, y0 = max(int(bx) - 8, 0), max(int(by) - 8, 0)
             keep[y0:int(by + bh) + 8, x0:int(bx + bw) + 8] = 1
-        else:
+            if uni >= FOND_UNI:
+                bulles.append((bx, by, bw, bh))
+        elif not any(b[0] == [bx, by, bw, bh] for b in oublies):   # un bloc refait ne refuse rien a ses voisins
             drop[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)] = 1
     with etape("masques"):
-        return _masque_final(base, seg, keep, lines, drop, seuil, aire_min)
+        signes = np.zeros((H, W), np.uint8)
+        for b in bulles:
+            _petits_signes(base, seg, b, signes)
+        signes[(drop > 0) & (keep == 0)] = 0
+        return _masque_final(base, seg, keep, lines, drop, seuil, aire_min, signes)
 
 
-def _masque_final(base, seg, keep, lines, drop, seuil, aire_min):
+def _masque_final(base, seg, keep, lines, drop, seuil, aire_min, signes):
     # garde chaque forme de lettre entiere des qu'elle touche un bloc retenu (sinon la 1re lettre
     # d'un titre stylise peut etre coupee au bord du cadre)
     raw = (seg > seuil).astype(np.uint8)
@@ -105,6 +118,7 @@ def _masque_final(base, seg, keep, lines, drop, seuil, aire_min):
     if gn:
         gsz = ndimage.sum(m, glab, range(1, gn + 1))
         m = (m * np.isin(glab, np.nonzero(gsz >= 4 * aire_min)[0] + 1)).astype(np.uint8)
+    m = np.maximum(m, signes)   # apres le tri par taille : un point fait moins de aire_min pixels
     # agrandit pour couvrir le contour blanc / l'anti-aliasing autour des lettres
     m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) * 255
     return grow_effects(base, m)
@@ -268,6 +282,7 @@ def _latin_douteux(lignes):
 FOND_UNI = 0.97       # part du pourtour du texte dans une meme couleur : au-dela, texte pose dans une bulle
 SFX_SCORE_MAX = 0.92  # au-dessus, le detecteur est sur que c'est du texte ecrit, pas dessine (SFX : <= 0.88)
 SFX_HAUTEUR = 70      # hauteur des lettres (px, page de 720 de large) : dialogue ~25-55, SFX ~60-260
+PETIT_HAUTEUR = 26    # credits, mentions legales
 SFX_TRAIT = 14        # epaisseur des traits : dialogue ~4-13, SFX ~11-28
 
 
@@ -288,13 +303,143 @@ def genre_bloc(base, seg, bx, by, bw, bh, score):
     uni = float((np.abs(px - np.median(px, 0)).max(1) < 25).mean()) if len(px) >= 50 else 0.0
     if score >= SFX_SCORE_MAX or uni >= 0.995:   # cri en grosses lettres dans une bulle : du texte
         return False, uni
-    ech = min(max(W / 720, 0.8), 2.5)
+    ech = _echelle(W)
+    hauts = _hauteurs(m)
+    haut = float(np.median(hauts)) if hauts else 0.0
+    trait = 2 * float(np.percentile(cv2.distanceTransform(m, cv2.DIST_L2, 5)[m > 0], 95))
+    return (haut >= SFX_HAUTEUR * ech or (trait >= SFX_TRAIT * ech and uni < FOND_UNI)
+            # lettres de tailles tres differentes, sur le dessin
+            or (bool(hauts) and max(hauts) >= 1.4 * SFX_HAUTEUR * ech and uni < 0.9)), uni
+
+
+def _echelle(W):
+    """Les tailles en pixels sont donnees pour une page de 720 de large."""
+    return min(max(W / 720, 0.8), 2.5)
+
+
+def _hauteurs(m):
+    """Hauteur de chaque lettre (ou groupe de lettres collees) d'un masque."""
     lab, n = ndimage.label(cv2.dilate(m, np.ones((7, 7), np.uint8)))
     aires = ndimage.sum(m, lab, range(1, n + 1))
-    hauts = [sl[0].stop - sl[0].start - 6 for sl, a in zip(ndimage.find_objects(lab), aires) if a > 60]
-    trait = 2 * float(np.percentile(cv2.distanceTransform(m, cv2.DIST_L2, 5)[m > 0], 95))
-    grand = bool(hauts) and float(np.median(hauts)) >= SFX_HAUTEUR * ech
-    return grand or (trait >= SFX_TRAIT * ech and uni < FOND_UNI), uni
+    return [sl[0].stop - sl[0].start - 6 for sl, a in zip(ndimage.find_objects(lab), aires) if a > 60]
+
+
+def _sfx_isole(seg, bx, by, bw, bh, score, lignes):
+    """SFX pose sur un fond calme, donc sans dessin autour pour le trahir : tres grandes lettres que l'OCR ne lit
+    pas, dans un bloc incertain."""
+    if score >= 0.6 or len(lignes) > 1:
+        return False
+    m = seg[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)] > 0.3
+    return max(_hauteurs(m.astype(np.uint8)), default=0) >= 1.2 * SFX_HAUTEUR * _echelle(seg.shape[1])
+
+
+def _surete(seg, bx, by, bw, bh):
+    """Probabilite moyenne des pixels de texte du bloc."""
+    s = seg[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)]
+    return float(s[s > 0.3].mean()) if (s > 0.3).any() else 0.0
+
+
+def _petits_caracteres(seg, bx, by, bw, bh):
+    """Credits et mentions legales coreens : lettres bien plus petites qu'un dialogue. Un texte coupe par le bord de
+    la page parait petit aussi : il n'est pas concerne."""
+    H, W = seg.shape
+    x0, y0, x1, y1 = max(int(bx), 0), max(int(by), 0), min(int(bx + bw), W), min(int(by + bh), H)
+    if y0 < 15 or y1 > H - 15:
+        return False
+    hauts = _hauteurs((seg[y0:y1, x0:x1] > 0.3).astype(np.uint8))
+    return bool(hauts) and 10 <= max(hauts) <= PETIT_HAUTEUR * _echelle(W)
+
+
+SFX_SEUL = 60     # hauteur des lettres d'un SFX sur fond calme (dialogue : <= 56)
+OUBLI_SUR_GRAND = 0.67   # tres grandes lettres : le detecteur en est moins sur
+OUBLI_SUR = 0.8   # probabilite moyenne des pixels d'un texte oublie (vrais textes : 0.82-0.97, dessin : 0.3-0.8)
+
+
+def _blocs_oublies(base, seg, boites):
+    """Le detecteur rate parfois le bloc d'un texte dont il voit pourtant tous les pixels (bulle entiere, texte
+    coupe par le bord de la page, SFX). On refait ici un bloc autour de ces pixels, s'ils sont surs et s'il s'agit
+    d'un texte lisible sur fond uni, ou d'un SFX. Renvoie (blocs, boites des SFX poses sur un fond uni)."""
+    H, W = seg.shape
+    m = (seg > 0.3).astype(np.uint8)
+    vu = np.zeros((H, W), bool)
+    for bx, by, bw, bh in boites:
+        vu[max(int(by) - 8, 0):int(by + bh) + 8, max(int(bx) - 8, 0):int(bx + bw) + 8] = True
+    out, sfx_unis = [], []   # score 0.6 = sur ; 0.59 = SFX, ou titre stylise que is_latin saura lire
+
+    def essayer(zone, y, x, ecart, couper):
+        lab, _ = ndimage.label(cv2.dilate(zone, np.ones((ecart, ecart), np.uint8)))
+        for i, sl in enumerate(ndimage.find_objects(lab), 1):
+            g = (lab[sl] == i) & (zone[sl] > 0)
+            Y, X = y + sl[0].start, x + sl[1].start
+            coin = np.s_[Y:Y + g.shape[0], X:X + g.shape[1]]
+            sur = float(seg[coin][g].mean())
+            if g.sum() < 160 or vu[coin][g].mean() > 0.5 or sur < (OUBLI_SUR if g.sum() < 3000 else OUBLI_SUR_GRAND):
+                continue
+            ys, xs = np.nonzero(g)
+            b = [float(X + xs.min()), float(Y + ys.min()), float(np.ptp(xs) + 1), float(np.ptp(ys) + 1)]
+            dessine, uni = genre_bloc(base, seg, *b, 0.6)
+            if dessine and couper:   # un SFX et une petite bulle voisine peuvent se toucher : un par un
+                essayer(g.astype(np.uint8), Y, X, 13, False)
+            elif dessine:
+                out.append((b, 0.59, [], None))
+            elif uni >= FOND_UNI and sur >= OUBLI_SUR:
+                with etape("ocr"):
+                    lignes = lire_bloc(base, *b)
+                if len(lignes) < 2 and not any(c >= 0.5 for _, c in lignes) \
+                        and max(_hauteurs(g.astype(np.uint8)), default=0) >= SFX_SEUL * _echelle(W):
+                    sfx_unis.append(b)   # grosses lettres seules et illisibles sur un fond calme : SFX
+                    out.append((b, 0.59, [], None))
+                elif lignes or (sur >= 0.9 and uni >= 0.995):   # l'OCR ne voit parfois rien dans une petite bulle
+                    out.append((b, 0.6, lignes, langue(lignes)))
+
+    essayer(m, 0, 0, 25, True)
+    profil.compte("blocs_oublies", len(out))
+    return out, sfx_unis
+
+
+def _petits_signes(base, seg, boite, out):
+    """Points, "...", "!" et lettre isolee d'un texte efface, dans une bulle unie : trop petits ou trop loin pour
+    etre gardes autrement. Seules les petites formes entourees par la couleur de la bulle comptent, a la hauteur
+    des lignes de texte."""
+    H, W = seg.shape
+    bx, by, bw, bh = boite
+    e = _echelle(W)
+    x0, y0 = max(int(bx - 40 * e), 0), max(int(by - 4), 0)
+    x1, y1 = min(int(bx + bw + 40 * e), W), min(int(by + bh + 4), H)
+    m = (seg[y0:y1, x0:x1] > 0.3).astype(np.uint8)
+    el = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
+    tour = (cv2.dilate(m, el) > 0) & ~(cv2.dilate(m, np.ones((13, 13), np.uint8)) > 0)
+    reg = base[y0:y1, x0:x1].astype(np.float32)
+    if tour.sum() < 50:
+        return
+    ecart = np.abs(reg - np.median(reg[tour], 0)).max(2)
+    lab, _ = ndimage.label(ecart > 40, structure=np.ones((3, 3)))
+    signes = np.zeros(m.shape, bool)
+    lettres = np.unique(lab[m > 0])
+    voisins = np.isin(lab, lettres[lettres > 0])   # lettres deja trouvees, et les points les uns par les autres
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        if max(sl[0].stop - sl[0].start, sl[1].stop - sl[1].start) <= 12 * e:
+            voisins[sl] |= lab[sl] == i
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        h, w = sl[0].stop - sl[0].start, sl[1].stop - sl[1].start
+        # une forme qui touche le bord du cadre continue dehors : bord de bulle, dessin
+        if (h > 45 * e or w > 45 * e or sl[1].start == 0 or sl[1].stop == x1 - x0
+                or (sl[0].start == 0 and y0 > 0) or (sl[0].stop == y1 - y0 and y1 < H)):
+            continue
+        forme = lab[sl] == i
+        if forme.sum() < 4:
+            continue
+        a, b, c, d = max(sl[0].start - 5, 0), sl[0].stop + 5, max(sl[1].start - 5, 0), sl[1].stop + 5
+        autour = lab[a:b, c:d] != i
+        # isole de tout le reste, sauf des lettres deja trouvees
+        libre = (ecart[a:b, c:d] < 25) | (cv2.dilate(voisins[a:b, c:d].astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+        if libre[autour].mean() > 0.9:
+            signes[sl] |= forme
+    # sur une ligne de texte, a cote d'une lettre ou d'un autre signe (sinon : eclat du bord de la bulle)
+    g = int(22 * e) | 1
+    suite, _ = ndimage.label(cv2.dilate((signes | (m > 0)).astype(np.uint8), np.ones((5, g), np.uint8)))
+    signes &= np.isin(suite, np.unique(suite[m > 0]))
+    out[y0:y1, x0:x1] |= signes
 
 
 def _dans_la_liste(lignes, ign):

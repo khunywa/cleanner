@@ -223,6 +223,7 @@ class DetectReq(BaseModel):
     texte: bool = True
     sfx: bool = False
     tags: bool = True
+    coreen: bool = False   # effacer aussi les dialogues coreens (japonais, chinois)
     bulles: bool = False   # ne garder que le texte des bulles blanches
 
 
@@ -238,7 +239,7 @@ def _cle_detection(r):
     if os.path.isdir(M.TAGS_DIR):
         for f in sorted(os.listdir(M.TAGS_DIR)):
             st = os.stat(os.path.join(M.TAGS_DIR, f)); h.update(f"{f}{st.st_size}{st.st_mtime}".encode())
-    return (os.path.abspath(r.path), os.path.getmtime(r.path), r.texte, r.sfx, r.tags, r.bulles, h.hexdigest())
+    return (os.path.abspath(r.path), os.path.getmtime(r.path), r.texte, r.sfx, r.coreen, r.tags, r.bulles, h.hexdigest())
 
 
 @app.post("/api/detect")
@@ -250,7 +251,7 @@ def detect(r: DetectReq):
         if cle in DETECT_CACHE:
             DETECT_CACHE.move_to_end(cle)
             return DETECT_CACHE[cle] | {"cache": True}
-        p = profil.Profil("detection", r.path, sfx=r.sfx, tags=r.tags, texte=r.texte, bulles=r.bulles); profil.activer(p)
+        p = profil.Profil("detection", r.path, sfx=r.sfx, coreen=r.coreen, tags=r.tags, texte=r.texte, bulles=r.bulles); profil.activer(p)
         try:
             res = _detect(r, p)
         finally:
@@ -268,7 +269,7 @@ def _detect(r, p):
     tg, nt = M.detect_tags(base)
     t = None
     if r.texte or r.sfx or r.bulles or r.tags:   # "bulles blanches" suffit a lancer la detection du texte
-        t = M.detect_text(base, sfx=r.sfx)
+        t = M.detect_text(base, sfx=r.sfx, coreen=r.coreen)
     if r.tags and not r.bulles and t is not None:
         # tags qu'aucun modele d'image ne reconnait : le texte du site, et tout le cartouche colore autour
         tc, nc = M.tags_par_couleur(base, t, deja=tg)
@@ -821,7 +822,7 @@ def _masque_page(path, opts, png=None):
     if png:
         m = _masque_png_brut(png, H, W)
     else:
-        champs = {k: bool(v) for k, v in (opts or {}).items() if k in ("texte", "sfx", "tags", "bulles")}
+        champs = {k: bool(v) for k, v in (opts or {}).items() if k in ("texte", "sfx", "coreen", "tags", "bulles")}
         r = detect(DetectReq(path=path, **champs))
         m = masque_de_png(r["mask"], H, W) if r["mask"] else np.zeros((H, W), np.uint8)
         if d["mask"] is not None:
@@ -861,7 +862,7 @@ def file_attente():
 class FileReq(BaseModel):
     paths: list[str]
     masques: dict = {}          # chemin -> masque deja fait (PNG en data URL)
-    opts: dict = {}             # options de detection (texte, sfx, tags, bulles) pour les autres pages
+    opts: dict = {}             # options de detection (texte, sfx, coreen, tags, bulles) pour les autres pages
     qualite: str = "normal"
     prompt: str = ""
     prompt_auto: bool = True

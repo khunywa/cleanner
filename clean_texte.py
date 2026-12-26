@@ -21,7 +21,7 @@ def run(path, args):
     base, mask = M.load(path)
     name = os.path.splitext(os.path.basename(path))[0]
     if args.auto:
-        txt, tg = M.detect_text(base, sfx=args.sfx), M.detect_tags(base)[0]
+        txt, tg = M.detect_text(base, sfx=args.sfx, coreen=args.coreen), M.detect_tags(base)[0]
         det = np.maximum.reduce([txt, tg, M.tags_par_couleur(base, txt, deja=tg)[0]])
         mask = det if mask is None else np.maximum(mask, det)
     if mask is None or not mask.any():
@@ -64,6 +64,8 @@ if __name__ == "__main__":
     ap.add_argument("--appliquer", type=int, default=0)
     ap.add_argument("--auto", action="store_true", help="detecte automatiquement le texte et les tags de sites")
     ap.add_argument("--sfx", action="store_true", help="avec --auto : efface aussi les SFX")
+    ap.add_argument("--coreen", action="store_true",
+                    help="avec --auto : efface aussi les dialogues coreens (japonais, chinois)")
     ap.add_argument("--decor-auto", action="store_true", help="sans --prompt : decrit le decor de chaque zone")
     args = ap.parse_args()
     q = M.QUALITES[args.qualite]

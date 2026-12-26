@@ -87,7 +87,11 @@ def detecteur_cpu():
     if _det is None:
         with etape("chargement_modeles"):
             import onnxruntime as ort
-            _det = ort.InferenceSession(DETECTOR, providers=["CPUExecutionProvider"])
+            so = ort.SessionOptions()
+            # nombres minuscules arrondis a 0 : sans ca, les aplats (noir, blanc) rendent le detecteur ~3x plus
+            # lent sur le CPU, pour exactement le meme resultat
+            so.add_session_config_entry("session.set_denormal_as_zero", "1")
+            _det = ort.InferenceSession(DETECTOR, so, providers=["CPUExecutionProvider"])
     return _det
 
 

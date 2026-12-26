@@ -9,6 +9,7 @@ Tout tourne sur ta machine : aucune image ne quitte ton PC.
 - **Détection automatique**
   - Texte des bulles (comic-text-detector + RapidOCR).
   - Tags et filigranes de sites (à partir des images de `models/tags/`).
+  - Dialogues coréens, en option (case *Coréen*).
   - SFX, en option.
 - **Masque modifiable** : tu corriges la détection au pinceau ou à la gomme avant de générer.
 - **Trois façons de remplir**
@@ -21,7 +22,7 @@ Tout tourne sur ta machine : aucune image ne quitte ton PC.
   - Les autres calques, leurs masques et leurs réglages ne sont pas modifiés.
 - **Chapitre entier** : détecter, nettoyer et appliquer toutes les pages d'une liste, puis tout télécharger en `.zip`.
 - **File d'attente** : le serveur traite des chapitres entiers l'un après l'autre, onglet fermé (la nuit, par exemple), puis affiche une notification Windows.
-- **Textes protégés** : une liste de textes à ne jamais effacer (titres, logos, crédits), dans `models/ne_pas_effacer.txt`. Le texte coréen n'est pas effacé, sauf si SFX est coché.
+- **Textes protégés** : une liste de textes à ne jamais effacer (titres, logos, crédits), dans `models/ne_pas_effacer.txt`. Les dialogues coréens (japonais, chinois) ne sont effacés que si *Coréen* est coché, et les onomatopées que si *SFX* est coché.
 
 ## Niveaux de qualité
 
@@ -116,6 +117,7 @@ Sans interface : crée dans Photoshop un calque nommé `masque` et peins sur les
 ```powershell
 nettoyer.bat page01.psd page02.psd --qualite normal
 nettoyer.bat page01.psd --auto --sfx
+nettoyer.bat page01.psd --auto --coreen
 nettoyer.bat page01.psd --auto --decor-auto
 nettoyer.bat page01.psd --appliquer 3
 ```

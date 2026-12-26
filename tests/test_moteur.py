@@ -598,6 +598,64 @@ def _detect_avec_compteurs(base):
     return m, p.fin().resume()["compteurs"]
 
 
+def test_langue_des_blocs():
+    # lectures reelles de l'OCR : il ne connait pas le coreen, qui sort vide ou en charabia peu sur
+    assert M.langue([("ARE", 1.0), ("YOUSURE", 0.97), ("ABOUT THIS?", 1.0)]) == "latin"
+    assert M.langue([("NO", 0.99)]) == "latin"
+    assert M.langue([("", 0.0), ("？", 0.51)]) == "autre"
+    assert M.langue([("斗豆···", 0.64), ("", 0.0)]) == "autre"
+    assert M.langue([("IFY", 0.85), ("HO", 0.61), ("", 0.0), ("0", 0.72), ("口", 0.65), ("", 0.0), ("L", 0.3)]) == "autre"
+    assert M.langue([]) is None
+    assert M.langue([("...", 0.9)]) is None and M.langue([("■", 0.62), ("！", 0.37)]) is None
+
+
+def _bloc(fond, epais, haut):
+    """Page avec trois barres (les "lettres") dans le bloc (100, 100, 200, haut)."""
+    base = np.full((600, 720, 3), 255, np.uint8)
+    if fond == "dessin":
+        base[:] = np.random.default_rng(0).integers(0, 255, (600, 720, 3), np.uint8)
+    seg = np.zeros((600, 720), np.float32)
+    for x in (110, 170, 230):
+        seg[100:100 + haut, x:x + epais] = 1
+    base[seg > 0] = 0
+    return base, seg
+
+
+def test_genre_des_blocs():
+    from moteur.detection import genre_bloc
+    genre = lambda fond, epais, haut, score: genre_bloc(*_bloc(fond, epais, haut), 100, 100, 200, haut, score)[0]
+    assert genre("dessin", 20, 120, 0.8)            # SFX dessine
+    assert not genre("dessin", 6, 40, 0.8)          # narration sur le dessin
+    assert not genre("uni", 20, 120, 0.8)           # cri en grosses lettres dans une bulle
+    assert not genre("dessin", 20, 120, 0.95)       # le detecteur est sur : texte ecrit
+
+
+@pytest.mark.parametrize("cas, attendu", [
+    # (lecture OCR, SFX ?), options -> le bloc est-il efface ?
+    (("coreen", False), {(): False, ("coreen",): True, ("sfx",): False}),
+    (("coreen", True), {(): False, ("coreen",): False, ("sfx",): True}),
+    (("latin", False), {(): True, ("coreen",): True, ("sfx",): True}),
+    (("liste", False), {(): False, ("coreen",): False, ("sfx",): False}),
+])
+def test_options_coreen_et_sfx(monkeypatch, cas, attendu):
+    """Chaque case a son effet, et un seul : Coreen pour les dialogues, SFX pour les onomatopees."""
+    from moteur import detection, modeles
+    qui, dessine = cas
+    lu = {"coreen": [("", 0.0), ("", 0.0)], "latin": [("HELLO THERE", 0.99)], "liste": [("REDICE STUDIO", 0.99)]}[qui]
+    base, seg = _bloc("uni", 8, 40)
+    blk = np.array([[[200, 120, 200, 40, 0.8]]], np.float32)
+    carte = np.zeros((1, 1, 1024, 1024), np.float32); carte[0, 0, :600, :720] = seg
+    monkeypatch.setattr(modeles, "DETECT_GPU", False)
+    monkeypatch.setattr(modeles, "detecteur_cpu", lambda: None)
+    monkeypatch.setattr(modeles, "passe_detecteur", lambda inp, gpu: (blk, carte))
+    monkeypatch.setattr(detection, "lire_bloc", lambda *a: lu)
+    monkeypatch.setattr(detection, "ignore_list", lambda: ["redicestudio"])
+    if dessine:
+        monkeypatch.setattr(detection, "genre_bloc", lambda *a: (True, 0.5))
+    for options, efface in attendu.items():
+        assert M.detect_text(base, **{o: True for o in options}).any() == efface, (cas, options)
+
+
 def test_detection_cpu_si_gpu_occupe():
     with M.GPU_LOCK:   # une generation SDXL tient le GPU : la detection ne l'attend pas
         _, c = _detect_avec_compteurs(_page_texte())

@@ -221,13 +221,14 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       <div class="opts">
         <label><input type="checkbox" id="oTexte" checked> Texte</label>
         <label><input type="checkbox" id="oTags" checked> Tags de sites</label>
-        <label><input type="checkbox" id="oSfx"> SFX</label>
+        <label title="Efface aussi les dialogues en coréen (et en japonais ou chinois). Décoché, ils sont gardés."><input type="checkbox" id="oCoreen"> Coréen</label>
+        <label title="Efface aussi les onomatopées dessinées, coréennes comprises"><input type="checkbox" id="oSfx"> SFX</label>
         <label title="Ne détecte que le texte posé dans une bulle blanche unie (ni dessin, ni tags, ni bulles colorées)"><input type="checkbox" id="oBulles"> Bulles blanches seulement</label>
       </div>
       <details class="more"><summary>Ne jamais effacer (titres, logos, crédits…)</summary>
         <textarea id="ignore"></textarea>
         <button id="ignoreSave" class="full">Enregistrer la liste</button>
-        <div class="hint">Un texte par ligne. Le texte coréen n'est jamais effacé (sauf SFX coché). Un dialogue qui cite un de ces noms est quand même effacé.</div>
+        <div class="hint">Un texte par ligne. Les dialogues coréens ne sont effacés que si « Coréen » est coché, les onomatopées que si « SFX » est coché. Un dialogue qui cite un de ces noms est quand même effacé.</div>
       </details>
       <div class="tools">
         <button id="tBrush" class="on" title="B"><svg class="i"><use href="#i-brush"/></svg>Pinceau</button>
@@ -489,7 +490,7 @@ function maskOf(path){  // PNG du masque d'une page (affichee ou non), null si v
   const c=document.createElement('canvas'); c.width=pg.w; c.height=pg.h; const ctx=c.getContext('2d');
   paintMask(ctx, pg.initMask, pg.strokes); return canvasEmpty(ctx)?null:c.toDataURL('image/png');
 }
-const detectOpts=()=>({texte:$('#oTexte').checked, sfx:$('#oSfx').checked, tags:$('#oTags').checked, bulles:$('#oBulles').checked});
+const detectOpts=()=>({texte:$('#oTexte').checked, sfx:$('#oSfx').checked, coreen:$('#oCoreen').checked, tags:$('#oTags').checked, bulles:$('#oBulles').checked});
 async function detectPage(path, pre){  // ajoute la detection au masque de la page (affichee ou non)
   const r=pre||await api('/api/detect',{path, ...detectOpts()});  // pre : resultat deja obtenu (detection anticipee)
   const pg=page(path); pg.w=r.w; pg.h=r.h;

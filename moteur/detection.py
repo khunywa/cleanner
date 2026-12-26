@@ -9,11 +9,14 @@ from . import modeles
 from .modeles import MODELS_DIR
 
 
-def detect_text(base, sfx=False, seuil=0.3, aire_min=40):
+def detect_text(base, sfx=False, seuil=0.3, aire_min=40, coreen=False):
     """Detection automatique du texte (comic-text-detector). Renvoie un masque uint8 (0/255).
-    Le detecteur donne des pixels de texte ET des blocs avec un score de confiance : on ne garde
-    que les pixels situes dans un bloc sur (>= 0.6). Les SFX dessines (score ~0.3-0.5) et les
-    faux positifs sur les personnages (aucun bloc) sont ainsi ignores, sauf si sfx=True."""
+    Le detecteur donne des pixels de texte ET des blocs avec un score de confiance : on ne garde que les
+    pixels situes dans un bloc retenu (les faux positifs sur les personnages n'ont aucun bloc).
+    Chaque bloc est relu par l'OCR, puis :
+      - texte latin : efface, sauf s'il est dans la liste "ne pas effacer" ;
+      - texte coreen, japonais ou chinois : garde, sauf si coreen=True ;
+      - SFX dessine (grandes lettres epaisses, pas en alphabet latin) : garde, sauf si sfx=True."""
     modeles.detecteur_cpu()
     H, W = base.shape[:2]
     seg = np.zeros((H, W), np.float32)
@@ -41,34 +44,42 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40):
     profil.courant().ajoute("detection", time.perf_counter() - _td)
     keep = np.zeros((H, W), np.uint8); lines = np.zeros((H, W), np.uint8); drop = np.zeros((H, W), np.uint8)
     ign = ignore_list()
+    blocs = []
     if boxes:
         for i in np.array(cv2.dnn.NMSBoxes(boxes, scores, 0.2, 0.4)).flatten():
-            bx, by, bw, bh = boxes[i]
             profil.compte("blocs_detectes")
-            # bloc sur = texte ; bloc incertain = SFX coreen OU titre stylise (SOUND SWORD!, IRON CROW!...)
-            # -> on lit le bloc avec un OCR : on le garde s'il contient un vrai mot en alphabet latin
-            ok = scores[i] >= 0.6 or (sfx and scores[i] >= 0.3)
-            if ok:
-                with etape("ocr"):
-                    ok_bloc = block_ok(base, bx, by, bw, bh, ign)
-            if ok and not ok_bloc:
-                profil.compte("blocs_ignores")
-                ok = False  # bloc sur mais coreen (credits, titre) ou dans la liste "ne pas effacer"
-                drop[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)] = 1
-            elif not ok and scores[i] >= 0.2:
-                with etape("ocr"):
-                    qs = is_latin(base, bx, by, bw, bh, ign)
-                profil.compte("blocs_gardes" if qs else "blocs_ignores")
-                with etape("masques"):
-                    for q in qs:  # la ligne lue par l'OCR couvre aussi les lettres que le detecteur rate
-                        _title_shape(base, seg, q, lines)
-                # bloc incertain : seules les lignes lues comptent, pas tout le cadre du bloc
-                # (sinon un visage ou un titre coreen voisin peut etre pris avec)
-                continue
-            if ok:
-                profil.compte("blocs_gardes")
-                x0, y0 = max(int(bx) - 8, 0), max(int(by) - 8, 0)
-                keep[y0:int(by + bh) + 8, x0:int(bx + bw) + 8] = 1
+            with etape("ocr"):
+                lignes = lire_bloc(base, *boxes[i])
+            blocs.append((boxes[i], scores[i], lignes, langue(lignes)))
+    langues = [l for _, sc, _, l in blocs if sc >= 0.6]
+    page_latine = langues.count("latin") >= langues.count("autre")
+    for (bx, by, bw, bh), score, lignes, lang in blocs:
+        latin = lang == "latin" or (page_latine and (lang is None or _latin_douteux(lignes)))
+        dessine, uni = (False, 0.0) if lang == "latin" else genre_bloc(base, seg, bx, by, bw, bh, score)
+        if dessine:
+            ok = sfx and score >= 0.3
+        elif latin:
+            ok = score >= 0.6 and not _dans_la_liste(lignes, ign)
+        else:  # coreen, japonais, chinois : un bloc incertain ne compte que s'il est pose sur un fond uni (bulle)
+            ok = coreen and (score >= 0.6 or uni >= FOND_UNI)
+        if not ok and score < 0.6 and (dessine or latin or uni < FOND_UNI):
+            # bloc incertain = SFX coreen OU titre stylise (SOUND SWORD!, IRON CROW!...) : on relit plus large,
+            # et on garde seulement les lignes ou l'OCR trouve un vrai mot en alphabet latin
+            with etape("ocr"):
+                qs = is_latin(base, bx, by, bw, bh, ign)
+            profil.compte("blocs_gardes" if qs else "blocs_ignores")
+            with etape("masques"):
+                for q in qs:  # la ligne lue par l'OCR couvre aussi les lettres que le detecteur rate
+                    _title_shape(base, seg, q, lines)
+            # seules les lignes lues comptent, pas tout le cadre du bloc
+            # (sinon un visage ou un titre coreen voisin peut etre pris avec)
+            continue
+        profil.compte("blocs_gardes" if ok else "blocs_ignores")
+        if ok:
+            x0, y0 = max(int(bx) - 8, 0), max(int(by) - 8, 0)
+            keep[y0:int(by + bh) + 8, x0:int(bx + bw) + 8] = 1
+        else:
+            drop[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)] = 1
     with etape("masques"):
         return _masque_final(base, seg, keep, lines, drop, seuil, aire_min)
 
@@ -219,21 +230,78 @@ def keep_line(txt, ign):
     return True
 
 
-def block_ok(base, bx, by, bw, bh, ign):
-    """Bloc sur : on le relit quand meme pour ecarter le coreen et la liste 'ne pas effacer'.
-    Si l'OCR ne lit rien (lettres tres stylisees), on garde le bloc."""
+def lire_bloc(base, bx, by, bw, bh):
+    """Toutes les lignes que l'OCR trouve dans le bloc : [(texte, confiance)]. Meme les illisibles comptent (texte
+    vide, confiance 0) : l'OCR ne connait pas le coreen, et c'est justement a ca qu'on le reconnait."""
     H, W = base.shape[:2]
     y0, y1 = max(int(by) - 6, 0), min(int(by + bh) + 6, H)
     x0, x1 = max(int(bx) - 6, 0), min(int(bx + bw) + 6, W)
     if y1 - y0 < 8 or x1 - x0 < 8:
-        return True
-    res, _ = modeles.ocr()(cv2.cvtColor(base[y0:y1, x0:x1], cv2.COLOR_RGB2BGR))
-    lines = [t for _, t, c in res or [] if float(c) >= 0.5]
-    if not lines:
-        return True
-    good = [t for t in lines if keep_line(t, ign) and re.search(r"[A-Za-z]{2,}", t)]
-    bad = [t for t in lines if not keep_line(t, ign)]
-    return not (bad and not good)
+        return []
+    res, _ = modeles.ocr()(cv2.cvtColor(base[y0:y1, x0:x1], cv2.COLOR_RGB2BGR), text_score=0.0)
+    return [(t, float(c)) for _, t, c in res or []]
+
+
+_FORMES = "口一二三■□●○"   # carres et traits lus dans un dessin ou une ponctuation : ne prouvent aucune langue
+
+
+def langue(lignes):
+    """"latin", "autre" (coreen, japonais, chinois) ou None si rien ne permet de le dire ("...", "!", rien de lu)."""
+    utiles = [(t, c) for t, c in lignes if not t or re.search(r"\w", t.translate({ord(f): None for f in _FORMES}))]
+    if not utiles:
+        return None
+    # une vraie ligne en alphabet latin est lue avec une confiance >= 0.85 ; du coreen, rarement au-dessus de 0.7
+    lues = [(sum(map(len, re.findall(r"[A-Za-z\u00c0-\u024f]{2,}", t))), c) for t, c in utiles
+            if c >= 0.8 and _asian(t) == 0 and re.search(r"[A-Za-z\u00c0-\u024f]{2,}", t)]
+    if lues and 2 * len(lues) >= len(utiles) and (sum(n for n, _ in lues) >= 4 or min(c for _, c in lues) >= 0.9):
+        return "latin"
+    return "autre" if any(not re.fullmatch(r"[\d\W]+", t) for t, _ in utiles) else None
+
+
+def _latin_douteux(lignes):
+    """Des lettres latines mal lues (police manuscrite) et rien d'asiatique : sur une page en alphabet latin, c'est
+    un dialogue comme les autres."""
+    return (any(c >= 0.5 and re.search(r"[A-Za-z]{2,}", t) for t, c in lignes)
+            and not any(c >= 0.8 and _asian(t.translate({ord(f): None for f in _FORMES})) for t, c in lignes))
+
+
+FOND_UNI = 0.97       # part du pourtour du texte dans une meme couleur : au-dela, texte pose dans une bulle
+SFX_SCORE_MAX = 0.92  # au-dessus, le detecteur est sur que c'est du texte ecrit, pas dessine (SFX : <= 0.88)
+SFX_HAUTEUR = 70      # hauteur des lettres (px, page de 720 de large) : dialogue ~25-55, SFX ~60-260
+SFX_TRAIT = 14        # epaisseur des traits : dialogue ~4-13, SFX ~11-28
+
+
+def genre_bloc(base, seg, bx, by, bw, bh, score):
+    """(True si le bloc est un SFX dessine, part du pourtour des lettres dans une meme couleur). Un SFX a de grandes
+    lettres, ou des traits epais poses sur le dessin."""
+    H, W = seg.shape
+    x0, y0 = max(int(bx) - 8, 0), max(int(by) - 8, 0)
+    x1, y1 = min(int(bx + bw) + 8, W), min(int(by + bh) + 8, H)
+    X0, Y0, X1, Y1 = max(x0 - 20, 0), max(y0 - 20, 0), min(x1 + 20, W), min(y1 + 20, H)
+    m = np.zeros((max(Y1 - Y0, 0), max(X1 - X0, 0)), np.uint8)
+    m[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] = seg[y0:y1, x0:x1] > 0.3
+    if m.sum() < 40:
+        return False, 0.0
+    el = lambda k: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    tour = (cv2.dilate(m, el(25)) > 0) & ~(cv2.dilate(m, el(13)) > 0)
+    px = base[Y0:Y1, X0:X1][tour].astype(np.float32)
+    uni = float((np.abs(px - np.median(px, 0)).max(1) < 25).mean()) if len(px) >= 50 else 0.0
+    if score >= SFX_SCORE_MAX or uni >= 0.995:   # cri en grosses lettres dans une bulle : du texte
+        return False, uni
+    ech = min(max(W / 720, 0.8), 2.5)
+    lab, n = ndimage.label(cv2.dilate(m, np.ones((7, 7), np.uint8)))
+    aires = ndimage.sum(m, lab, range(1, n + 1))
+    hauts = [sl[0].stop - sl[0].start - 6 for sl, a in zip(ndimage.find_objects(lab), aires) if a > 60]
+    trait = 2 * float(np.percentile(cv2.distanceTransform(m, cv2.DIST_L2, 5)[m > 0], 95))
+    grand = bool(hauts) and float(np.median(hauts)) >= SFX_HAUTEUR * ech
+    return grand or (trait >= SFX_TRAIT * ech and uni < FOND_UNI), uni
+
+
+def _dans_la_liste(lignes, ign):
+    """Vrai si le bloc ne contient que du texte de la liste 'ne pas effacer'."""
+    lues = [t for t, c in lignes if c >= 0.5]
+    garder = [t for t in lues if not keep_line(t, ign)]
+    return bool(garder) and not any(keep_line(t, ign) and re.search(r"[A-Za-z]{2,}", t) for t in lues)
 
 
 def is_latin(base, bx, by, bw, bh, ign=()):

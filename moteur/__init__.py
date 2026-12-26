@@ -25,7 +25,7 @@ from scipy import ndimage               # noqa: E402,F401
 from . import modeles, detection, tags, remplissage, generation, legende, psd   # noqa: E402,F401
 from .modeles import (GPU_LOCK, DETECTOR, TAGS_DIR, MODELS_DIR, _Affine,          # noqa: E402,F401
                       prechauffer_detection, pipe, lama)
-from .detection import (detect_text, grow_effects, keep_line, block_ok, is_latin,  # noqa: E402,F401
+from .detection import (detect_text, grow_effects, keep_line, langue, is_latin,  # noqa: E402,F401
                         IGNORE_FILE, read_ignore, ignore_list, _norm)
 from .tags import detect_tags, tags_par_couleur                                    # noqa: E402,F401
 from .remplissage import (split_bubbles, classer_bulles, finir_bulles, bulles_blanches,  # noqa: E402,F401

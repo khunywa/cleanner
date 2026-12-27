@@ -347,7 +347,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       <button id="trNon" title="Échap">Annuler</button><button id="trOui" class="primary" title="Entrée">Valider</button></div>
     <details class="calques" id="calques" open hidden><summary>Calque : <b id="calqueActif"></b></summary>
       <div class="lst" id="calquesListe"></div>
-      <div class="pied"><button class="full" id="tagTransfo" title="Ctrl+T (dans un onglet normal : Ctrl+Alt+T)" hidden>Transformer</button><button class="full" id="tagsSave" hidden title="Écrit chaque tag dans son propre calque du PSD">Enregistrer les tags</button></div></details>
+      <div class="pied"><button class="full" id="tagTransfo" title="Ctrl+T (dans un onglet normal : Ctrl+Alt+T)" hidden>Transformer</button><button class="full" id="tagPartout" title="À la place du tag du site (Asura…) quand il y en a un, sinon au même endroit que sur cette page" hidden>Mettre sur toutes les pages</button><button class="full" id="tagPartoutNon" title="Enlève ce que « Mettre sur toutes les pages » vient d'ajouter" hidden>Retirer des autres pages</button><button class="full" id="tagsSave" hidden title="Écrit chaque tag dans son propre calque du PSD">Enregistrer les tags</button></div></details>
   </main>
 
   <section class="results" id="results">
@@ -486,7 +486,7 @@ async function openDoc(path){
     resetResults(); st.job=pg.job; st.choices=pg.choices;
     st.strokes=pg.strokes; st.initMask=pg.initMask;
     if(!pg.loaded && r.mask){ const m=new Image(); await new Promise(ok=>{ m.onload=ok; m.src=r.mask }); st.initMask=pg.initMask=m }
-    pg.calques=r.calques||[]; if(!pg.tags){ pg.tags=await Promise.all((r.tags||[]).map(chargerTag)); pg.tagsHist=[]; pg.tagsModif=false }
+    pg.calques=r.calques||[]; await chargerTags(pg,r.tags);
     st.tagSel=null; pg.loaded=true; redrawMask();
     await new Promise((ok,ko)=>{ img.onload=ok; img.onerror=()=>ko(new Error('Image illisible')); img.src=`/api/image?path=${encodeURIComponent(path)}&v=${r.v}` });
     $('#empty').style.display='none'; $('#page').style.display='block';
@@ -672,6 +672,8 @@ const tagsDe=()=>st.doc?(page(st.doc.path).tags||[]):[];
 const tagSel=()=>tagsDe().find(t=>t.id===st.tagSel);
 const txt=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 async function chargerTag(t){ return {id:++tagId, nom:t.nom, src:t.png, w0:t.w, h0:t.h, x:t.x, y:t.y, w:t.w, h:t.h, r:0} }
+async function chargerTags(pg, tags){ if(pg.tags) return; const l=await Promise.all((tags||[]).map(chargerTag)); if(pg.tags) return;
+  pg.tags=l; pg.tagsHist=[]; pg.tagsModif=false; pg.tagsEcrits=String(l.map(cadre)) }
 function avantModif(){ const pg=page(st.doc.path); pg.tagsHist.push(pg.tags.map(t=>({...t}))); if(pg.tagsHist.length>50) pg.tagsHist.shift() }
 function apresModif(){ page(st.doc.path).tagsModif=true; drawTags() }
 function annulerTag(){ if(!st.doc) return; if(transfo) return finTransfo(false); const pg=page(st.doc.path), h=pg.tagsHist.pop(); if(!h){ status('Aucun tag à annuler. Pour annuler un trait, reprends le pinceau (B).'); return } pg.tags=h; if(!tagSel()) st.tagSel=null; apresModif() }
@@ -690,13 +692,15 @@ function rogner(c){  // enleve les marges entierement transparentes : le cadre c
   const r=document.createElement('canvas'); r.width=x1-x0+1; r.height=y1-y0+1; r.getContext('2d').drawImage(c,-x0,-y0);
   return {src:r.toDataURL('image/png'),w0:r.width,h0:r.height};
 }
+// emplacements de tags de site encore libres sur la page, pour un tag de taille w x h
+const libresPour=(pg,w,h,moi)=>pg.places.filter(p=>w<=1.5*p.w&&h<=2.5*p.h&&!pg.tags.some(t=>{ const x=p.x+p.w/2, y=p.y+p.h/2; return t.id!==moi&&x>t.x&&x<t.x+t.w&&y>t.y&&y<t.y+t.h }));
 async function placeLibre(path, im, moi){  // la ou etait un tag de site (Asura...), pour un tag de forme et de taille proches ; sinon null
   if(im.w0<2.5*im.h0) return null;
   const pg=page(path);
   if(!pg.places){ try{ pg.places=await api('/api/places_tags',{path}) }catch(e){ return null } }
   if(!st.doc||st.doc.path!==path) return null;
   const c=stageCenter(), vu=pos({clientX:c[0],clientY:c[1]})[1], mid=p=>[p.x+p.w/2,p.y+p.h/2];
-  const libres=pg.places.filter(p=>im.w0<=1.5*p.w&&im.h0<=2.5*p.h&&!tagsDe().some(t=>{ if(t.id===moi) return false; const [x,y]=mid(p); return x>t.x&&x<t.x+t.w&&y>t.y&&y<t.y+t.h }))
+  const libres=libresPour(pg, im.w0, im.h0, moi)
     .sort((a,b)=>Math.abs(mid(a)[1]-vu)-Math.abs(mid(b)[1]-vu));   // la plus proche de ce qu'on regarde
   return libres.length?{at:mid(libres[0]), reste:libres.length-1}:null;
 }
@@ -750,9 +754,9 @@ function placer(d,t){ const W=mask.width, H=mask.height; Object.assign(d.style,{
   for(const i of d.querySelectorAll('i')){ const [hx,hy]=cote(i.dataset.c), n=Math.round((Math.atan2(hy,hx)*180/Math.PI+t.r)/45); i.style.cursor=['ew','nwse','ns','nesw'][((n%4)+4)%4]+'-resize' } }
 const cote=c=>[c.includes('e')?1:c.includes('w')?-1:0, c.includes('s')?1:c.includes('n')?-1:0];   // sens d'une poignee
 const tourner=(x,y,r)=>{ const a=r*Math.PI/180, c=Math.cos(a), s=Math.sin(a); return [x*c-y*s, x*s+y*c] };
-function borner(t){  // un bout reste toujours dans la page : impossible de le perdre
+function borner(t, W=mask.width, H=mask.height){  // un bout reste toujours dans la page : impossible de le perdre
   const a=t.r*Math.PI/180, c=Math.abs(Math.cos(a)), s=Math.abs(Math.sin(a)), dx=(t.w*c+t.h*s)/2, dy=(t.w*s+t.h*c)/2;
-  const cx=Math.max(10-dx,Math.min(mask.width-10+dx,t.x+t.w/2)), cy=Math.max(10-dy,Math.min(mask.height-10+dy,t.y+t.h/2));
+  const cx=Math.max(10-dx,Math.min(W-10+dx,t.x+t.w/2)), cy=Math.max(10-dy,Math.min(H-10+dy,t.y+t.h/2));
   t.x=Math.round(cx-t.w/2); t.y=Math.round(cy-t.h/2);
 }
 const angle=r=>{ r=Math.round((((r+180)%360+360)%360-180)*10)/10; return r||0 };
@@ -841,7 +845,8 @@ function drawCalques(){  // comme dans Photoshop : du plus haut au plus bas, le 
   li.push(`<div class="cq clic${peint?' cur':''}" data-masque="1"><span>Masque</span><small>ce que tu peins</small></div>`);
   if(!cible) li.push('<div class="cq off"><span>Clean texte</span><small>sera créé</small></div>');
   for(const q of pg.calques||[]) li.push(`<div class="cq${q.visible?'':' off'}"><span title="${txt(q.nom)}">${txt(q.nom)}</span><small>${q.cible?'résultat ici':q.groupe?'groupe':q.visible?'':'caché'}</small></div>`);
-  $('#calquesListe').innerHTML=li.join(''); $('#tagsSave').hidden=!pg.tagsModif;
+  $('#calquesListe').innerHTML=li.join(''); const n=tagsAEcrire().length, bs=$('#tagsSave'), bp=$('#tagPartout'), bn=$('#tagPartoutNon');
+  bs.hidden=!n; bs.textContent=n>1?`Enregistrer les tags (${n} pages)`:'Enregistrer les tags'; bp.hidden=!sel||!!transfo||st.files.length<2; bn.hidden=!st.partout; bs.disabled=bp.disabled=bn.disabled=!!st.batch;
 }
 $('#calquesListe').onclick=e=>{
   const l=e.target.closest('.cq'); if(!l) return;
@@ -855,18 +860,53 @@ async function ecrireTags(path, dest=''){  // ecrit les tags dans le PSD du serv
   const pg=st.pages[path]; if(!pg||!pg.tagsModif) return null;
   const envoi=pg.tags, etat=JSON.stringify(envoi.map(cadre));
   const r=await api('/api/tags',{path, dest, tags:envoi.map(t=>({nom:t.nom,png:t.src,x:t.x,y:t.y,w:t.w,h:t.h,angle:t.r}))});
-  if(JSON.stringify(pg.tags.map(cadre))===etat) pg.tagsModif=false;   // rien n'a bouge pendant l'envoi
+  if(JSON.stringify(pg.tags.map(cadre))===etat) { pg.tagsModif=false; pg.tagsEcrits=String(pg.tags.map(cadre)) }   // rien n'a bouge pendant l'envoi
   drawCalques(); return r;
 }
+const tagsAEcrire=()=>Object.keys(st.pages).filter(p=>st.pages[p].tagsModif);
 $('#tagsSave').onclick=async()=>{
-  const path=st.doc.path, b=$('#tagsSave'); b.disabled=true;
-  try{
-    const canWrite=await askWrite(path); status('Écriture des tags…');
-    const r=await ecrireTags(path,$('#outDir').value.trim()); if(!r) return;
-    const where=await livrer(path, r.copie, canWrite, false);
-    const pg=page(path); if(!pg.job) setBadge(path,'enregistré','ok');
-    toast(`Tags enregistrés ${where}`); status('Tags enregistrés, chacun dans son calque.');
-  }catch(e){ status(e.message,true) } finally{ b.disabled=false }
+  const ps=tagsAEcrire(), dest=$('#outDir').value.trim(), un=ps.length===1, perms={}; if(!ps.length||st.batch) return;
+  if(!dest) for(const p of ps) perms[p]=await askWrite(p);   // pendant le clic
+  runBatch(async()=>{
+    let n=0, where='';
+    for(const [i,p] of ps.entries()){
+      batchStatus(un?'Écriture des tags…':`Écriture des tags ${i+1}/${ps.length} : ${p.split(/[\\/]/).pop()}`, 100*i/ps.length);
+      const r=await ecrireTags(p,dest); if(!r) continue;
+      where=await livrer(p, r.copie, perms[p], !un); n++; if(!page(p).job) setBadge(p,'enregistré','ok');
+    }
+    if(!tagsAEcrire().length) st.partout=null;
+    toast(un?`Tags enregistrés ${where}`:`Tags enregistrés sur ${n} pages ${where}`); batchStatus('Tags enregistrés, chacun dans son calque.',100);
+  });
+};
+// Un tag sur tout le chapitre : rien n'est ecrit avant « Enregistrer les tags »
+$('#tagPartout').onclick=()=>{
+  finTransfo(); const t=tagSel(); if(!t||!st.doc) return; const ici=st.doc.path, W=mask.width, H=mask.height, m={...t};
+  runBatch(async()=>{
+    const ajouts=[], fs=st.files.map(x=>x.path); let site=0, pareil=0, deja=0, rates=0;
+    try{
+      for(const [i,p] of fs.entries()){
+        batchStatus(`${m.nom} : page ${i+1}/${fs.length}`, 100*i/fs.length);
+        let r; try{ r=await api('/api/page_tags',{path:p}) }catch(e){ rates++; continue }
+        const pg=page(p); pg.w=r.w; pg.h=r.h; await chargerTags(pg, r.tags);
+        if(p!==ici&&pg.tags.some(x=>x.nom===m.nom)){ deja++; continue }
+        const k=r.w/W, w=Math.max(1,Math.round(m.w*k)), h=Math.max(1,Math.round(m.h*k));
+        const c=libresPour({places:r.places,tags:pg.tags}, w, h).map(q=>[q.x+q.w/2,q.y+q.h/2]);
+        if(c.length) site++; else if(p===ici) continue; else pareil++;
+        // pas de tag de site : meme endroit, compte depuis le bord (haut ou bas) le plus proche
+        if(!c.length){ const y=m.y+m.h/2; c.push([(m.x+m.w/2)*k, y<=H/2?y*k:r.h-(H-y)*k]) }
+        pg.tagsHist.push(pg.tags.map(x=>({...x})));
+        for(const [x,y] of c){ const n={...m, id:++tagId, w, h, x:x-w/2, y:y-h/2}; borner(n,r.w,r.h); pg.tags.push(n); ajouts.push([p,n.id]) }
+        pg.tagsModif=true;
+      }
+    } finally { if(ajouts.length) st.partout=ajouts; drawTags() }
+    const d=[site&&`${site} à la place du tag du site`, pareil&&`${pareil} au même endroit qu'ici`, deja&&`${deja} l'avai${deja>1?'en':''}t déjà`, rates&&`${rates} illisible${rates>1?'s':''}`].filter(Boolean).join(', ');
+    batchStatus(ajouts.length?`« ${m.nom} » est posé : ${d}. Vérifie, puis « Enregistrer les tags ».`:`Rien à ajouter${d?' : '+d:''}.`,100);
+  });
+};
+$('#tagPartoutNon').onclick=()=>{
+  finTransfo(); const l=st.partout||[]; st.partout=null; const ps=new Set(l.map(a=>a[0])), ids=new Set(l.map(a=>a[1]));
+  for(const p of ps){ const pg=page(p); pg.tagsHist.push(pg.tags.map(x=>({...x}))); pg.tags=pg.tags.filter(t=>!ids.has(t.id)); pg.tagsModif=String(pg.tags.map(cadre))!==pg.tagsEcrits }
+  if(!tagSel()) st.tagSel=null; drawTags(); status(`Retiré de ${ps.size} page(s).`);
 };
 addEventListener('beforeunload',e=>{ if(Object.values(st.pages).some(p=>p.tagsModif)) e.preventDefault() });
 
@@ -1099,8 +1139,9 @@ $('#apply').onclick=async()=>{
 function batchStatus(t,pct){ status(t); if(pct!=null) $('#bar').style.width=pct+'%' }
 async function runBatch(fn){
   if(st.batch) return; st.batch=true; renderFiles(); savePage();
+  drawCalques();
   try{ await fn() }catch(e){ status(e.message,true) }
-  finally{ st.batch=false; renderFiles(); $('#bar').style.width='0' }
+  finally{ st.batch=false; renderFiles(); drawCalques(); $('#bar').style.width='0' }
 }
 $('#bDetect').onclick=()=>runBatch(async()=>{
   const files=st.files.map(x=>x.path); let n=0;

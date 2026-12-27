@@ -154,3 +154,17 @@ def test_place_du_tag_du_site(tmp_path, monkeypatch):
     app.PLACES.clear(); assert lire() == avant                                      # appli relancee : retrouve dans le PSD
     monkeypatch.setattr(M, "detect_tags", None); assert lire() == avant             # deuxieme fois : deja connu
     assert c.post("/api/places_tags", json={"path": "C:/n/existe/pas.psd"}).status_code == 404
+
+
+def test_page_tags(page, monkeypatch):
+    """Un tag sur tout le chapitre : taille, tags deja la et place du tag de site, sans lancer la detection du texte."""
+    from fastapi.testclient import TestClient
+    import app
+    monkeypatch.setattr(M, "detect_text", None); app.PLACES.clear(); c = TestClient(app.app)
+    M.ecrire_tags(page, [("w", _tag(), 5, 6)])
+    r = c.post("/api/page_tags", json={"path": page}).json(); H, W = M.load(page)[0].shape[:2]
+    assert (r["w"], r["h"], r["places"]) == (W, H, []) and [(t["nom"], t["x"], t["y"]) for t in r["tags"]] == [("w", 5, 6)]
+    assert not app.PLACES                                                           # recherche partielle : pas retenue comme « rien »
+    app.PLACES[app._empreinte(M.origine(page))] = [{"x": 1, "y": 2, "w": 3, "h": 4}]
+    assert c.post("/api/page_tags", json={"path": page}).json()["places"] == [{"x": 1, "y": 2, "w": 3, "h": 4}]
+    assert c.post("/api/page_tags", json={"path": "C:/n/existe/pas.psd"}).status_code == 404

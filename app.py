@@ -192,9 +192,11 @@ def open_doc(r: OpenReq):
     if d["mask"] is not None and d["mask"].any():
         mask = mask_png(d["mask"])
     noms, tags = M.calques(r.path)
-    return {"w": W, "h": H, "mask": mask, "v": d["mtime"], "calques": noms,
-            "tags": [{"nom": n, "x": x, "y": y, "w": im.width, "h": im.height, "png": _png_url(im)}
-                     for n, im, x, y in tags]}
+    return {"w": W, "h": H, "mask": mask, "v": d["mtime"], "calques": noms, "tags": _tags_json(tags)}
+
+
+def _tags_json(tags):
+    return [{"nom": n, "x": x, "y": y, "w": im.width, "h": im.height, "png": _png_url(im)} for n, im, x, y in tags]
 
 
 def _png_url(im):
@@ -405,6 +407,23 @@ def places_tags(r: PageReq):
         if not n:                # pas un modele connu : par la couleur du cartouche, plus long
             tg, _ = M.tags_par_couleur(img, M.detect_text(img))
         return _retenir_places(cle, tg)
+
+
+@app.post("/api/page_tags")
+def page_tags(r: PageReq):
+    """Pour poser un tag sur tout un chapitre sans ouvrir chaque page : taille, tags d'equipe deja la, et
+    emplacements des tags de sites (modeles connus, ou detection deja faite : la recherche complete par
+    couleur prendrait plusieurs secondes par page)."""
+    if not os.path.isfile(r.path):
+        raise HTTPException(404, "Fichier introuvable")
+    with FILE_LOCK:
+        img = M.origine(r.path); tags = M.calques(r.path)[1]
+    cle = _empreinte(img)
+    places = PLACES.get(cle)   # sans DETECT_LOCK : une detection de texte en cours ne doit pas bloquer tout le chapitre
+    if places is None:
+        tg, n = M.detect_tags(img)
+        places = _retenir_places(cle, tg) if n else []
+    return {"w": img.shape[1], "h": img.shape[0], "tags": _tags_json(tags), "places": places}
 
 
 @app.post("/api/lettres")

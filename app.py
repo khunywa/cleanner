@@ -368,6 +368,45 @@ class LettresReq(BaseModel):
     zone: str              # PNG (data URL) de la zone entouree : opaque = dedans
 
 
+# ---------- emplacements des tags de sites (Asura...) : un tag de la team s'y pose par defaut ----------
+PLACES = OrderedDict()           # empreinte de l'image d'origine -> emplacements
+PLACES_MAX = 256
+
+
+def _empreinte(img):
+    import hashlib
+    return img.shape, hashlib.blake2b(img.tobytes(), digest_size=16).digest()
+
+
+def _retenir_places(cle, tg):
+    _, _, st, _ = M.cv2.connectedComponentsWithStats(tg)
+    PLACES[cle] = [{"x": int(x), "y": int(y), "w": int(w), "h": int(h)} for x, y, w, h, _ in st[1:]]
+    while len(PLACES) > PLACES_MAX:
+        PLACES.popitem(last=False)
+    return PLACES[cle]
+
+
+class PageReq(BaseModel):
+    path: str
+
+
+@app.post("/api/places_tags")
+def places_tags(r: PageReq):
+    """Ou etaient les tags de sites, meme une fois nettoyes : le calque d'origine du PSD les a toujours."""
+    if not os.path.isfile(r.path):
+        raise HTTPException(404, "Fichier introuvable")
+    with FILE_LOCK:
+        img = M.origine(r.path)
+    cle = _empreinte(img)
+    with DETECT_LOCK:
+        if cle in PLACES:
+            return PLACES[cle]
+        tg, n = M.detect_tags(img)
+        if not n:                # pas un modele connu : par la couleur du cartouche, plus long
+            tg, _ = M.tags_par_couleur(img, M.detect_text(img))
+        return _retenir_places(cle, tg)
+
+
 @app.post("/api/lettres")
 def lettres(r: LettresReq):
     """Dans une zone entouree a la main, ne garde que les lettres, avec leur contour et leur lueur."""
@@ -418,6 +457,7 @@ def _detect(r, p):
         # tags qu'aucun modele d'image ne reconnait : le texte du site, et tout le cartouche colore autour
         tc, nc = M.tags_par_couleur(base, t, deja=tg)
         tg = np.maximum(tg, tc); nt += nc
+        _retenir_places(_empreinte(base), tg)
     if r.texte or r.sfx or r.bulles:
         # le texte qui fait partie d'un tag (ex. "Crescent Moon") depend de la case Tags, pas Texte
         t[M.cv2.dilate(tg, np.ones((31, 31), np.uint8)) > 0] = 0

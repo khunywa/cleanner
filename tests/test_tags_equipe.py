@@ -134,3 +134,23 @@ def test_navigateur_par_defaut(monkeypatch, tmp_path):
     assert app._navigateur() == exes["msedge.exe"]
     etat["defaut"] = "FirefoxURL-308"; assert app._navigateur() == exes["chrome.exe"]
     exes.clear(); assert app._navigateur() is None
+
+
+def test_place_du_tag_du_site(tmp_path, monkeypatch):
+    """L'emplacement du tag Asura est retrouve meme apres nettoyage, et un tag de la team ne le fausse pas."""
+    from fastapi.testclient import TestClient
+    from psd_tools.api.layers import PixelLayer
+    import app
+    T = Image.open(f"{M.TAGS_DIR}/asurascans_v2.png").convert("RGB")
+    rng = np.random.default_rng(0); page = Image.fromarray(rng.integers(200, 255, (900, 720, 3), np.uint8)); page.paste(T, (150, 600))
+    psd = PSDImage.new("RGB", page.size); psd.append(PixelLayer.frompil(page, psd, "Origine", 0, 0)); p = str(tmp_path / "p.psd"); psd.save(p)
+    c = TestClient(app.app); app.PLACES.clear(); lire = lambda: c.post("/api/places_tags", json={"path": p}).json()
+    avant = lire()
+    assert len(avant) == 1
+    a = avant[0]; assert abs(a["x"] + a["w"] / 2 - 305) <= 2 and abs(a["y"] + a["h"] / 2 - 627.5) <= 2
+    M.apply_patches(p, [(100, 560, np.full((420, 420, 3), 230, np.float32)[:340], np.ones((340, 420), np.float32))])
+    assert M.detect_tags(M.load(p)[0])[1] == 0                                      # bien nettoye
+    M.ecrire_tags(p, [("w", _tag(), 160, 610)])
+    app.PLACES.clear(); assert lire() == avant                                      # appli relancee : retrouve dans le PSD
+    monkeypatch.setattr(M, "detect_tags", None); assert lire() == avant             # deuxieme fois : deja connu
+    assert c.post("/api/places_tags", json={"path": "C:/n/existe/pas.psd"}).status_code == 404

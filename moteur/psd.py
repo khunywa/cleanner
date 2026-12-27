@@ -63,6 +63,16 @@ def _load(path):
     return base, mask
 
 
+def origine(path):
+    """La page d'avant nettoyage : l'image visible sans les calques de nettoyage ni les tags d'equipe."""
+    psd = PSDImage.open(path)
+    vus = [l for l in psd if l.visible and not is_mask(l) and not is_tag(l)]
+    fond = [l for l in vus if l.name != OUT_LAYER and not CIBLE_RE.match(l.name)] or vus
+    for l in psd:
+        l.visible = any(l is f for f in fond)
+    return np.array(psd.composite(force=True).convert("RGB"))
+
+
 def calques(path):
     """Ce que l'app affiche du PSD : (calques de haut en bas, tags d'equipe [(nom, image RGBA, x, y)] de bas en haut)."""
     psd = PSDImage.open(path)

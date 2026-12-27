@@ -34,5 +34,5 @@ from .remplissage import (split_bubbles, classer_bulles, finir_bulles, bulles_bl
 from .generation import (QUALITES, NEG, DEFAULT_PROMPT, generate_zone, apercu,    # noqa: E402,F401
                          steps_per_variant)
 from .legende import legende_zone, LEGENDE_ID                                      # noqa: E402,F401
-from .psd import (MASK_NAMES, OUT_LAYER, is_mask, load, calque_cible,      # noqa: E402,F401
+from .psd import (MASK_NAMES, OUT_LAYER, is_mask, load, calque_cible, origine,    # noqa: E402,F401
                   apply_patches, calques, ecrire_tags)

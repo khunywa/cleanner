@@ -11,7 +11,7 @@ Tout tourne sur ta machine : aucune image ne quitte ton PC.
   - Tags et filigranes de sites (à partir des images de `models/tags/`).
   - Dialogues coréens, en option (case *Coréen*).
   - SFX, en option.
-- **Tags de ta team** : le bouton *Mes tags* (`T`) montre ceux du dossier `tags_equipe/` ; un clic pose le tag sur la page, *Ajouter* en range un nouveau. Ce dossier reste sur ton PC : git l'ignore. Tu peux aussi glisser un PNG ou un JPEG sur la page, ou le coller avec `Ctrl+V`. Déplace-le ensuite, ou tire un coin pour changer sa taille. Chaque tag est enregistré dans son propre calque « Tag équipe - … », au-dessus des autres, et reste déplaçable quand tu rouvres le PSD.
+- **Tags de ta team** : le bouton *Mes tags* (`T`) montre ceux du dossier `tags_equipe/` ; un clic pose le tag sur la page, *Ajouter* en range un nouveau. Un tag en bandeau (comme un watermark) se pose tout seul là où était le tag du site (Asura...), même déjà nettoyé. Ce dossier reste sur ton PC : git l'ignore. Tu peux aussi glisser un PNG ou un JPEG sur la page, ou le coller avec `Ctrl+V`. Déplace-le ensuite, ou tire un coin pour changer sa taille. Chaque tag est enregistré dans son propre calque « Tag équipe - … », au-dessus des autres, et reste déplaçable quand tu rouvres le PSD.
 - **Panneau Calques** : en bas à droite, il montre les calques du PSD et celui sur lequel tu travailles.
 - **Masque modifiable** : tu corriges la détection au pinceau ou à la gomme avant de générer.
 - **Trois façons de remplir**

@@ -690,19 +690,38 @@ function rogner(c){  // enleve les marges entierement transparentes : le cadre c
   const r=document.createElement('canvas'); r.width=x1-x0+1; r.height=y1-y0+1; r.getContext('2d').drawImage(c,-x0,-y0);
   return {src:r.toDataURL('image/png'),w0:r.width,h0:r.height};
 }
+async function placeLibre(path, im, moi){  // la ou etait un tag de site (Asura...), pour un tag de forme et de taille proches ; sinon null
+  if(im.w0<2.5*im.h0) return null;
+  const pg=page(path);
+  if(!pg.places){ try{ pg.places=await api('/api/places_tags',{path}) }catch(e){ return null } }
+  if(!st.doc||st.doc.path!==path) return null;
+  const c=stageCenter(), vu=pos({clientX:c[0],clientY:c[1]})[1], mid=p=>[p.x+p.w/2,p.y+p.h/2];
+  const libres=pg.places.filter(p=>im.w0<=1.5*p.w&&im.h0<=2.5*p.h&&!tagsDe().some(t=>{ if(t.id===moi) return false; const [x,y]=mid(p); return x>t.x&&x<t.x+t.w&&y>t.y&&y<t.y+t.h }))
+    .sort((a,b)=>Math.abs(mid(a)[1]-vu)-Math.abs(mid(b)[1]-vu));   // la plus proche de ce qu'on regarde
+  return libres.length?{at:mid(libres[0]), reste:libres.length-1}:null;
+}
+function montrerTag(t){ const haut=t.y*st.zoom, vu=stage.scrollTop;
+  if(haut+t.h*st.zoom<vu||haut>vu+stage.clientHeight-48) stage.scrollTo({top:haut-80,behavior:'smooth'}) }
 async function poserTags(files, at){  // at : point de la page (centre du tag) ; sinon au milieu de ce qu'on voit
   if(!st.doc){ status('Ouvre d\'abord un PSD, puis glisse ton tag sur la page.',true); return }
   const path=st.doc.path, W=mask.width, H=mask.height;
-  if(!at){ const c=stageCenter(); at=pos({clientX:c[0],clientY:c[1]}) }
   const lus=[]; for(const f of files){ try{ lus.push([f,await lireImage(f)]) }catch(e){ status(e.message,true) } }
   if(!lus.length||!st.doc||st.doc.path!==path) return;
+  const chercher=!at&&lus.length===1; if(!at){ const c=stageCenter(); at=pos({clientX:c[0],clientY:c[1]}) }
   finTransfo();
   avantModif();
   lus.forEach(([f,im],i)=>{
     const k=Math.min(1,W/im.w0), w=Math.max(1,Math.round(im.w0*k)), h=Math.max(1,Math.round(im.h0*k));   // jamais plus large que la page
     const x=Math.round(Math.max(0,Math.min(W-w,at[0]-w/2+20*i))), y=Math.round(Math.max(0,Math.min(Math.max(0,H-h),at[1]-h/2+20*i)));
     const t={id:++tagId, nom:(f.name||'').replace(/\.[^.]+$/,'')||'tag', ...im, x, y, w, h, r:0}; tagsDe().push(t); st.tagSel=t.id });
-  setTool('move'); apresModif(); status('Tag posé : glisse-le pour le déplacer, tire un coin pour changer sa taille, Ctrl+T pour l\'étirer ou le tourner, Suppr pour l\'enlever.');
+  setTool('move'); apresModif(); montrerTag(tagSel());
+  const t=tagSel(), dep=String(cadre(t)), aide='Glisse-le pour le déplacer, tire un coin pour changer sa taille, Ctrl+T pour l\'étirer ou le tourner, Suppr pour l\'enlever.'; status('Tag posé. '+aide);
+  if(!chercher) return;
+  // il est pose tout de suite, puis va a la place du tag du site quand elle est trouvee, sauf si on y a touche entre-temps
+  const pl=await placeLibre(path,t,t.id);
+  if(!pl||tagSel()!==t||transfo||prise||String(cadre(t))!==dep) return;
+  t.x=Math.round(pl.at[0]-t.w/2); t.y=Math.round(pl.at[1]-t.h/2); borner(t); apresModif(); montrerTag(t);
+  status(`Tag posé là où était celui du site${pl.reste?` (encore ${pl.reste} autre${pl.reste>1?'s':''} : repose-le pour la suite)`:''}. `+aide);
 }
 // Mes tags : les images du dossier tags_equipe/, posees d'un clic
 async function mesTags(ouvrir){
@@ -829,8 +848,7 @@ $('#calquesListe').onclick=e=>{
   if(l.dataset.masque) return setTool('brush');
   if(!l.dataset.tag) return; const id=+l.dataset.tag;
   if(e.target.closest('button')) return enleverTag(id);
-  setTool('move'); st.tagSel=id; drawTags(); const t=tagSel(), haut=t.y*st.zoom, vu=stage.scrollTop;
-  if(haut+t.h*st.zoom<vu||haut>vu+stage.clientHeight-48) stage.scrollTo({top:haut-80,behavior:'smooth'});
+  setTool('move'); st.tagSel=id; drawTags(); montrerTag(tagSel());
 };
 async function ecrireTags(path, dest=''){  // ecrit les tags dans le PSD du serveur, s'ils ont change
   if(transfo&&transfo.path===path) finTransfo();

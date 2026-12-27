@@ -237,7 +237,8 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
         <button id="clear"><svg class="i"><use href="#i-trash"/></svg>Effacer tout</button>
       </div>
       <div class="range"><input type="range" id="size" min="4" max="150" value="28"><span id="sizeV">28 px</span></div>
-      <div class="hint">Détecte, puis corrige : gomme ce qu'il faut garder, peins ce qui manque, contour compris. Le texte des bulles unies est rempli sans IA.</div>
+      <label class="row check" style="margin-top:8px" title="Fais le tour d'un texte ou d'un élément : l'intérieur se colorie tout seul. Avec la gomme, tout l'intérieur est effacé. Ctrl+Z retire d'abord le remplissage, puis le trait."><input type="checkbox" id="oEntoure" checked><span>Remplir ce que j'entoure</span></label>
+      <div class="hint">Détecte, puis corrige : gomme ce qu'il faut garder, peins ou entoure ce qui manque, contour compris. Le texte des bulles unies est rempli sans IA.</div>
       <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span><span><kbd>Alt</kbd> + molette zoom</span><span><kbd>Ctrl</kbd> + molette défilement horizontal</span><span>clic droit + glisser taille</span></div>
     </div>
 
@@ -464,7 +465,8 @@ function setTool(t){ st.tool=t; $('#tBrush').classList.toggle('on',t==='brush');
 function setSize(v){ st.size=Math.max(4,Math.min(150,Math.round(v))); $('#size').value=st.size; $('#sizeV').textContent=st.size+' px'; sizeCursor() }
 $('#tBrush').onclick=()=>setTool('brush'); $('#tErase').onclick=()=>setTool('erase');
 $('#size').oninput=e=>setSize(+e.target.value);
-$('#undo').onclick=()=>{ st.strokes.pop(); redrawMask() };
+$('#undo').onclick=()=>{  // trait qui entoure : retire d'abord le remplissage, puis le trait
+  const s=st.strokes[st.strokes.length-1]; if(s&&s.plein) s.plein=null; else st.strokes.pop(); redrawMask() };
 $('#clear').onclick=()=>{ st.strokes=[]; st.initMask=null; redrawMask() };
 
 function drawSeg(s, a, b, ctx=mctx){
@@ -472,12 +474,42 @@ function drawSeg(s, a, b, ctx=mctx){
   ctx.strokeStyle=ctx.fillStyle='#ff2850'; ctx.lineWidth=s.size; ctx.lineCap=ctx.lineJoin='round';
   ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
 }
+// Trait qui fait le tour de quelque chose : renvoie l'interieur {img,x,y,w,h}, ou null si rien n'est entoure.
+// La boucle n'a pas besoin d'etre parfaite : un petit trou entre le debut et la fin est ferme.
+function interieur(s){
+  const p=s.pts; if(p.length<3) return null;
+  let long=0, x0=1/0, y0=1/0, x1=-1/0, y1=-1/0;
+  p.forEach((a,i)=>{ if(i) long+=Math.hypot(a[0]-p[i-1][0],a[1]-p[i-1][1]);
+    x0=Math.min(x0,a[0]); y0=Math.min(y0,a[1]); x1=Math.max(x1,a[0]); y1=Math.max(y1,a[1]) });
+  const m=s.size/2+3; x0=Math.floor(x0-m); y0=Math.floor(y0-m); const w=Math.ceil(x1+m)-x0, h=Math.ceil(y1+m)-y0;
+  const k=Math.min(1,Math.sqrt(4e6/(w*h))), W=Math.ceil(w*k), H=Math.ceil(h*k);  // tres grand contour : calcul en plus petit
+  const c=document.createElement('canvas'); c.width=W; c.height=H; const ctx=c.getContext('2d',{willReadFrequently:true});
+  ctx.setTransform(W/w,0,0,H/h,-x0*W/w,-y0*H/h);
+  const t={tool:'brush',size:Math.max(s.size,2/k)}, fin=p[p.length-1];
+  for(let i=1;i<p.length;i++) drawSeg(t,p[i-1],p[i],ctx);
+  if(Math.hypot(fin[0]-p[0][0],fin[1]-p[0][1])<=s.size+.15*long) drawSeg(t,fin,p[0],ctx);
+  // tout ce qu'on n'atteint pas depuis le bord du cadre est entoure
+  const im=ctx.getImageData(0,0,W,H), d=im.data, vu=new Uint8Array(W*H), pile=new Int32Array(W*H); let n=0;
+  const voir=i=>{ if(!vu[i]&&d[4*i+3]<128){ vu[i]=1; pile[n++]=i } };
+  for(let x=0;x<W;x++){ voir(x); voir((H-1)*W+x) } for(let y=0;y<H;y++){ voir(y*W); voir(y*W+W-1) }
+  while(n){ const i=pile[--n], x=i%W; if(x) voir(i-1); if(x<W-1) voir(i+1); if(i>=W) voir(i-W); if(i<W*(H-1)) voir(i+W) }
+  let dedans=0;
+  for(let i=0;i<W*H;i++){ if(!vu[i]&&d[4*i+3]<128) dedans++;
+    d[4*i]=255; d[4*i+1]=40; d[4*i+2]=80; d[4*i+3]=vu[i]?0:255 }
+  if(!dedans) return null;
+  ctx.putImageData(im,0,0); return {img:c,x:x0,y:y0,w,h};
+}
+function drawPlein(s, ctx=mctx){
+  ctx.globalCompositeOperation = s.tool==='erase' ? 'destination-out' : 'source-over';
+  ctx.drawImage(s.plein.img,s.plein.x,s.plein.y,s.plein.w,s.plein.h);
+}
 function paintMask(ctx, init, strokes){
   ctx.globalCompositeOperation='source-over'; ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
   if(init) ctx.drawImage(init,0,0);
   for(const s of strokes){
     if(s.img){ ctx.globalCompositeOperation='source-over'; ctx.drawImage(s.img,0,0); continue }
-    const p=s.pts; drawSeg(s,p[0],p[0],ctx); for(let i=1;i<p.length;i++) drawSeg(s,p[i-1],p[i],ctx) }
+    const p=s.pts; drawSeg(s,p[0],p[0],ctx); for(let i=1;i<p.length;i++) drawSeg(s,p[i-1],p[i],ctx);
+    if(s.plein) drawPlein(s,ctx) }
 }
 function redrawMask(){ paintMask(mctx, st.initMask, st.strokes) }
 function canvasEmpty(ctx){
@@ -522,7 +554,11 @@ mask.addEventListener('pointermove',e=>{
   if(rs) return; showCursor(e.clientX,e.clientY);
   if(!cur) return; const p=pos(e); drawSeg(cur,cur.pts[cur.pts.length-1],p); cur.pts.push(p);
 });
-mask.addEventListener('pointerup',()=>cur=null);
+mask.addEventListener('pointerup',()=>{
+  const s=cur; cur=null; if(!s||!$('#oEntoure').checked) return;
+  s.plein=interieur(s); if(s.plein&&st.strokes.includes(s)) drawPlein(s);
+});
+mask.addEventListener('pointercancel',()=>cur=null);
 mask.addEventListener('pointerleave',()=>{ if(!rs) cursorEl.style.display='none' });
 // Clic droit maintenu + glisser horizontalement : taille du pinceau / de la gomme (le bord du cercle suit la souris).
 // Un 2e bouton presse pendant un trait ne declenche pas de pointerdown : peinture et reglage ne se melangent pas.
@@ -977,6 +1013,7 @@ document.addEventListener('keydown',e=>{
 $('#ls').onclick=listDir; $('#dir').onkeydown=e=>{ if(e.key==='Enter') listDir() };
 const q=store.get('q'); if(q){ const r=document.querySelector(`input[name=q][value=${q}]`); if(r) r.checked=true }
 const qm=store.get('qmode'); if(qm){ const r=document.querySelector(`input[name=qmode][value=${qm}]`); if(r) r.checked=true }
+if(store.get('entoure')==='0') $('#oEntoure').checked=false; $('#oEntoure').onchange=e=>store.set('entoure',e.target.checked?'1':'0');
 if(store.get('auto')==='0') $('#oAuto').checked=false; $('#oAuto').onchange=e=>store.set('auto',e.target.checked?'1':'0');
 refreshQueue();
 syncQuality();

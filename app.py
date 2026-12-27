@@ -242,6 +242,31 @@ def _cle_detection(r):
     return (os.path.abspath(r.path), os.path.getmtime(r.path), r.texte, r.sfx, r.coreen, r.tags, r.bulles, h.hexdigest())
 
 
+class LettresReq(BaseModel):
+    path: str
+    x: int                 # position de la zone entouree dans la page
+    y: int
+    zone: str              # PNG (data URL) de la zone entouree : opaque = dedans
+
+
+@app.post("/api/lettres")
+def lettres(r: LettresReq):
+    """Dans une zone entouree a la main, ne garde que les lettres, avec leur contour et leur lueur."""
+    if not os.path.isfile(r.path):
+        raise HTTPException(404, "Fichier introuvable")
+    base = get_doc(r.path)["base"]; H, W = base.shape[:2]
+    try:
+        z = np.array(Image.open(io.BytesIO(base64.b64decode(r.zone.split(",", 1)[1]))).convert("RGBA"))[..., 3]
+    except Exception:
+        raise HTTPException(400, "Zone illisible")
+    h, w = z.shape
+    if r.x < 0 or r.y < 0 or r.x + w > W or r.y + h > H:
+        raise HTTPException(400, "Zone hors de la page")
+    page = np.zeros((H, W), np.uint8); page[r.y:r.y + h, r.x:r.x + w] = z
+    m, rates = M.affiner(base, page)
+    return {"mask": mask_png(m[r.y:r.y + h, r.x:r.x + w]), "rates": rates}
+
+
 @app.post("/api/detect")
 def detect(r: DetectReq):
     if not os.path.isfile(r.path):

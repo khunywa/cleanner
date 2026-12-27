@@ -77,7 +77,7 @@ Les scripts `.bat` cherchent Python dans `.venv`, puis dans `%USERPROFILE%\sdenv
 Lance `lancer_app.bat`. L'app s'ouvre dans le navigateur sur http://127.0.0.1:7860 ; laisse la fenêtre de commande ouverte tant que tu l'utilises.
 
 1. **Fichiers** : glisse tes PSD dans la fenêtre, ou indique un dossier.
-2. **Masque** : clique sur *Détecter automatiquement*, puis corrige au pinceau ce qui manque et à la gomme ce qu'il faut garder. Pas besoin de tout colorier : fais le tour d'un texte ou d'un élément, l'intérieur se remplit tout seul (avec la gomme, il s'efface).
+2. **Masque** : clique sur *Détecter automatiquement*, puis corrige au pinceau ce qui manque et à la gomme ce qu'il faut garder. Pas besoin de tout colorier : fais le tour d'un texte ou d'un élément, l'intérieur se remplit tout seul (avec la gomme, il s'efface). Pour un texte posé sur un décor, coche *…et n'y garder que les lettres* : seules les lettres, leur contour et leur lueur sont sélectionnés, et l'IA a moins de décor à refaire.
 3. **Qualité** : choisis un niveau.
 4. **Décor** (facultatif) : décris en anglais ce qu'il y a derrière le texte. Ça évite que l'IA invente des personnages. Si tu le laisses vide, le décor de chaque zone est décrit automatiquement (case cochée par défaut). Ce qui a été reconnu s'affiche au-dessus des versions de la zone.
 5. **Générer**, puis choisis une version par zone dans le panneau de droite (*Original* garde la zone telle quelle).
@@ -105,7 +105,7 @@ Le bouton **File** du haut montre l'avancement page par page. Il permet aussi d'
 | Taille de l'outil | `[` et `]`, ou clic droit maintenu + glisser à gauche ou à droite |
 | Afficher ou cacher le masque | `M` |
 | Avant / après | `A` |
-| Annuler le dernier trait (s'il entoure : d'abord le remplissage) | `Ctrl+Z` |
+| Annuler le dernier trait (s'il entoure : d'abord la sélection des lettres, puis le remplissage) | `Ctrl+Z` |
 | Zoomer autour du curseur | `Alt` + molette |
 | Défiler horizontalement | `Ctrl` + molette |
 | Défiler verticalement | molette |

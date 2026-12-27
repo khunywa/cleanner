@@ -238,6 +238,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       </div>
       <div class="range"><input type="range" id="size" min="4" max="150" value="28"><span id="sizeV">28 px</span></div>
       <label class="row check" style="margin-top:8px" title="Fais le tour d'un texte ou d'un élément : l'intérieur se colorie tout seul. Avec la gomme, tout l'intérieur est effacé. Ctrl+Z retire d'abord le remplissage, puis le trait."><input type="checkbox" id="oEntoure" checked><span>Remplir ce que j'entoure</span></label>
+      <label class="row check" style="margin-top:8px" title="Pour un texte posé sur un décor : entoure-le sans toucher les lettres, l'appli ne garde que les lettres avec leur contour et leur lueur. L'IA a moins de décor à refaire. Ctrl+Z reprend toute la zone."><input type="checkbox" id="oLettres"><span>…et n'y garder que les lettres</span></label>
       <div class="hint">Détecte, puis corrige : gomme ce qu'il faut garder, peins ou entoure ce qui manque, contour compris. Le texte des bulles unies est rempli sans IA.</div>
       <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span><span><kbd>Alt</kbd> + molette zoom</span><span><kbd>Ctrl</kbd> + molette défilement horizontal</span><span>clic droit + glisser taille</span></div>
     </div>
@@ -465,8 +466,8 @@ function setTool(t){ st.tool=t; $('#tBrush').classList.toggle('on',t==='brush');
 function setSize(v){ st.size=Math.max(4,Math.min(150,Math.round(v))); $('#size').value=st.size; $('#sizeV').textContent=st.size+' px'; sizeCursor() }
 $('#tBrush').onclick=()=>setTool('brush'); $('#tErase').onclick=()=>setTool('erase');
 $('#size').oninput=e=>setSize(+e.target.value);
-$('#undo').onclick=()=>{  // trait qui entoure : retire d'abord le remplissage, puis le trait
-  const s=st.strokes[st.strokes.length-1]; if(s&&s.plein) s.plein=null; else st.strokes.pop(); redrawMask() };
+$('#undo').onclick=()=>{  // trait qui entoure : reprend toute la zone, puis retire le remplissage, puis le trait
+  const s=st.strokes[st.strokes.length-1]; if(s&&s.lettres) s.lettres=null; else if(s&&s.plein) s.plein=null; else st.strokes.pop(); redrawMask() };
 $('#clear').onclick=()=>{ st.strokes=[]; st.initMask=null; redrawMask() };
 
 function drawSeg(s, a, b, ctx=mctx){
@@ -508,6 +509,7 @@ function paintMask(ctx, init, strokes){
   if(init) ctx.drawImage(init,0,0);
   for(const s of strokes){
     if(s.img){ ctx.globalCompositeOperation='source-over'; ctx.drawImage(s.img,0,0); continue }
+    if(s.lettres){ ctx.globalCompositeOperation='source-over'; ctx.drawImage(s.lettres.img,s.lettres.x,s.lettres.y); continue }
     const p=s.pts; drawSeg(s,p[0],p[0],ctx); for(let i=1;i<p.length;i++) drawSeg(s,p[i-1],p[i],ctx);
     if(s.plein) drawPlein(s,ctx) }
 }
@@ -556,8 +558,24 @@ mask.addEventListener('pointermove',e=>{
 });
 mask.addEventListener('pointerup',()=>{
   const s=cur; cur=null; if(!s||!$('#oEntoure').checked) return;
-  s.plein=interieur(s); if(s.plein&&st.strokes.includes(s)) drawPlein(s);
+  s.plein=interieur(s); if(!s.plein||!st.strokes.includes(s)) return; drawPlein(s);
+  if($('#oLettres').checked&&s.tool==='brush') garderLettres(s, st.doc.path);
 });
+async function garderLettres(s, path){  // remplace la zone entouree par ses seules lettres (toute la zone si l'appli n'y arrive pas)
+  const q=s.plein, x0=Math.max(0,q.x), y0=Math.max(0,q.y), w=Math.min(mask.width,q.x+q.w)-x0, h=Math.min(mask.height,q.y+q.h)-y0;
+  if(w<1||h<1) return;
+  const c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(q.img,q.x-x0,q.y-y0,q.w,q.h);
+  const ici=()=>st.doc&&st.doc.path===path&&st.strokes.includes(s);
+  status('Recherche des lettres…');
+  try{
+    const r=await api('/api/lettres',{path,x:x0,y:y0,zone:c.toDataURL('image/png')});
+    if(s.plein!==q) return;                       // annule entre-temps
+    if(r.rates){ if(ici()) status('Lettres introuvables ici : toute la zone est gardée.'); return }
+    const im=new Image(); await new Promise((ok,ko)=>{ im.onload=ok; im.onerror=ko; im.src=r.mask });
+    if(s.plein!==q) return;
+    s.lettres={img:im,x:x0,y:y0}; if(ici()){ redrawMask(); status('Lettres isolées. Ctrl+Z reprend toute la zone.') }
+  }catch(e){ if(ici()) status('Lettres non isolées, toute la zone est gardée : '+(e.message||'erreur'),true) }
+}
 mask.addEventListener('pointercancel',()=>cur=null);
 mask.addEventListener('pointerleave',()=>{ if(!rs) cursorEl.style.display='none' });
 // Clic droit maintenu + glisser horizontalement : taille du pinceau / de la gomme (le bord du cercle suit la souris).
@@ -1013,7 +1031,9 @@ document.addEventListener('keydown',e=>{
 $('#ls').onclick=listDir; $('#dir').onkeydown=e=>{ if(e.key==='Enter') listDir() };
 const q=store.get('q'); if(q){ const r=document.querySelector(`input[name=q][value=${q}]`); if(r) r.checked=true }
 const qm=store.get('qmode'); if(qm){ const r=document.querySelector(`input[name=qmode][value=${qm}]`); if(r) r.checked=true }
-if(store.get('entoure')==='0') $('#oEntoure').checked=false; $('#oEntoure').onchange=e=>store.set('entoure',e.target.checked?'1':'0');
+if(store.get('entoure')==='0') $('#oEntoure').checked=false; $('#oEntoure').onchange=e=>{ store.set('entoure',e.target.checked?'1':'0'); $('#oLettres').disabled=!e.target.checked };
+$('#oLettres').disabled=!$('#oEntoure').checked;
+if(store.get('lettres')==='1') $('#oLettres').checked=true; $('#oLettres').onchange=e=>store.set('lettres',e.target.checked?'1':'0');
 if(store.get('auto')==='0') $('#oAuto').checked=false; $('#oAuto').onchange=e=>store.set('auto',e.target.checked?'1':'0');
 refreshQueue();
 syncQuality();

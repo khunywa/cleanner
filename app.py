@@ -191,7 +191,114 @@ def open_doc(r: OpenReq):
     mask = None
     if d["mask"] is not None and d["mask"].any():
         mask = mask_png(d["mask"])
-    return {"w": W, "h": H, "mask": mask, "v": d["mtime"]}
+    noms, tags = M.calques(r.path)
+    return {"w": W, "h": H, "mask": mask, "v": d["mtime"], "calques": noms,
+            "tags": [{"nom": n, "x": x, "y": y, "w": im.width, "h": im.height, "png": _png_url(im)}
+                     for n, im, x, y in tags]}
+
+
+def _png_url(im):
+    b = io.BytesIO(); im.save(b, "PNG")
+    return "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()
+
+
+# ---------- mes tags : images de la team, toujours a portee de main ----------
+MES_TAGS = os.path.join(HERE, "tags_equipe")
+TAG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+@app.get("/api/mes_tags")
+def mes_tags():
+    if not os.path.isdir(MES_TAGS):
+        return []
+    fs = [f for f in os.listdir(MES_TAGS) if f.lower().endswith(TAG_EXT)]
+    return [{"nom": os.path.splitext(f)[0], "fichier": f} for f in sorted(fs, key=str.lower)]
+
+
+@app.get("/api/mes_tags/{fichier}")
+def mon_tag(fichier: str):
+    if fichier not in [t["fichier"] for t in mes_tags()]:   # jamais un chemin hors du dossier
+        raise HTTPException(404, "Tag introuvable")
+    return FileResponse(os.path.join(MES_TAGS, fichier), headers={"Cache-Control": "no-cache"})
+
+
+@app.put("/api/mes_tags")
+async def ajouter_tag(nom: str, request: Request):
+    """Range une image dans tags_equipe/ ; un nom deja pris recoit un numero (rien n'est ecrase)."""
+    corps = await request.body()
+    try:
+        im = Image.open(io.BytesIO(corps)); im.load()
+        ext = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}[im.format]
+    except Exception:
+        raise HTTPException(400, "Seules les images PNG, JPEG et WebP sont acceptées")
+    base = re.sub(r'[\x00-\x1f<>:"/\\|?*]', " ", os.path.splitext(nom)[0]).strip(" .")[:60] or "tag"
+    os.makedirs(MES_TAGS, exist_ok=True)
+    pris = {t["nom"].lower() for t in mes_tags()}; n, i = base, 2
+    while n.lower() in pris:
+        n, i = f"{base} ({i})", i + 1
+    with open(os.path.join(MES_TAGS, n + ext), "wb") as f:
+        f.write(corps)
+    return {"nom": n, "fichier": n + ext}
+
+
+class TagEquipe(BaseModel):
+    nom: str
+    png: str               # image (data URL)
+    x: int
+    y: int
+    w: int                 # taille voulue sur la page
+    h: int
+
+
+class TagsReq(BaseModel):
+    path: str
+    tags: list[TagEquipe]
+    dest: str = ""
+
+
+@app.post("/api/tags")
+def ecrire_tags(r: TagsReq):
+    """Ecrit les tags d'equipe poses sur la page, chacun dans son calque (remplace ceux deja dans le PSD)."""
+    if not os.path.isfile(r.path):
+        raise HTTPException(404, "Fichier introuvable")
+    W, H = get_doc(r.path)["base"].shape[1::-1]
+    tags = []
+    for t in r.tags:
+        if not (1 <= t.w <= 4 * W and 1 <= t.h <= 4 * max(W, H)):
+            raise HTTPException(400, f"Taille du tag « {t.nom} » impossible")
+        if t.x >= W or t.y >= H or t.x + t.w <= 0 or t.y + t.h <= 0:
+            continue                                   # entierement hors de la page
+        try:
+            im = Image.open(io.BytesIO(base64.b64decode(t.png.split(",", 1)[1]))).convert("RGBA")
+        except Exception:
+            raise HTTPException(400, f"Image du tag « {t.nom} » illisible")
+        if im.size != (t.w, t.h):
+            im = im.resize((t.w, t.h), Image.LANCZOS)
+        tags.append((re.sub(r"[\x00-\x1f]", " ", t.nom).strip()[:60] or "tag", im, t.x, t.y))
+    dest = _dossier_sortie(r.dest)
+    with FILE_LOCK:
+        _a_recuperer(r.path, True)
+        M.ecrire_tags(r.path, tags)
+    with CACHE_LOCK:
+        CACHE.pop(r.path, None)
+    return {"ok": True, "tags": len(tags), "copie": _copier_sortie(r.path, dest)}
+
+
+def _dossier_sortie(dest):
+    dest = dest.strip().strip('"')
+    if dest and not os.path.isdir(dest):
+        raise HTTPException(400, f"Dossier de sortie introuvable : {dest}")
+    return dest
+
+
+def _copier_sortie(path, dest):
+    if not dest:
+        return None
+    copie = os.path.join(dest, os.path.basename(path))
+    if os.path.abspath(copie) != os.path.abspath(path):
+        shutil.copy2(path, copie)
+    _a_recuperer(path, False)
+    return copie
 
 
 def mask_png(m):
@@ -802,9 +909,7 @@ def appliquer_job(jid, choices, dest=""):
             patches.append((z["x"], z["y"], z["res"][s], z["alpha"]))
     if not patches:
         raise HTTPException(400, "Rien à appliquer")
-    dest = dest.strip().strip('"')
-    if dest and not os.path.isdir(dest):
-        raise HTTPException(400, f"Dossier de sortie introuvable : {dest}")
+    dest = _dossier_sortie(dest)
     p = profil.Profil("ecriture", j["path"]); profil.activer(p)
     try:
         with FILE_LOCK:  # l'ecriture n'a pas besoin du GPU : elle n'attend plus une generation en cours
@@ -816,12 +921,7 @@ def appliquer_job(jid, choices, dest=""):
         CACHE.pop(j["path"], None)
     nbulles = j["nbulles"]
     _liberer(j)  # ecrit dans le PSD : les images de cette generation ne servent plus
-    copied = None
-    if dest:
-        copied = os.path.join(dest, os.path.basename(j["path"]))
-        if os.path.abspath(copied) != os.path.abspath(j["path"]):
-            shutil.copy2(j["path"], copied)
-        _a_recuperer(j["path"], False)
+    copied = _copier_sortie(j["path"], dest)
     nz = len(patches) - len(bp)
     return {"ok": True, "zones": nz, "bulles": nbulles if avec_bulles else 0, "copie": copied}
 

@@ -10,10 +10,15 @@ from profil import etape
 
 MASK_NAMES = {"masque", "mask"}
 OUT_LAYER = "Clean texte"
+TAG_PREFIXE = "Tag équipe - "   # tags poses depuis l'app : un calque chacun, jamais pris pour du texte a effacer
 
 
 def is_mask(layer):
     return layer.name.strip().lower() in MASK_NAMES
+
+
+def is_tag(layer):
+    return layer.name.startswith(TAG_PREFIXE) and layer.kind == "pixel"
 
 
 def _paste_alpha(dst, layer, W, H):
@@ -52,8 +57,47 @@ def _load(path):
                 a, ys, xs = r
                 mask[ys, xs] = np.maximum(mask[ys, xs], (a[..., 3] > 10) * 255)
             l.visible = False
+        elif is_tag(l):          # affiche a part dans l'app, ou il reste deplacable
+            l.visible = False
     base = np.array(psd.composite(force=True).convert("RGB"))
     return base, mask
+
+
+def calques(path):
+    """Ce que l'app affiche du PSD : (calques de haut en bas, tags d'equipe [(nom, image RGBA, x, y)] de bas en haut)."""
+    psd = PSDImage.open(path)
+    cible = calque_cible(psd)
+    noms, tags = [], []
+    for l in psd:
+        if is_tag(l):
+            x, y, r, b = l.bbox
+            if r > x and b > y:
+                im = l.composite(viewport=(x, y, r, b), layer_filter=lambda _: True, apply_icc=False)
+                tags.append((l.name[len(TAG_PREFIXE):], im.convert("RGBA"), x, y))
+        elif not is_mask(l):
+            ecrit = l is cible or (cible is None and l.name == OUT_LAYER)
+            noms.append(dict(nom=l.name, visible=bool(l.visible), cible=ecrit, groupe=l.is_group()))
+    return noms[::-1], tags
+
+
+def ecrire_tags(path, tags):
+    """Remplace les tags d'equipe du PSD par ceux-ci : [(nom, image RGBA, x, y)], du plus bas au plus haut. Chacun a
+    son calque, au-dessus de tout le reste ; les autres calques ne changent pas."""
+    with etape("ecriture_psd"):
+        psd = PSDImage.open(path)
+        for l in [l for l in psd if is_tag(l)]:
+            psd.remove(l)
+        for nom, im, x, y in tags:
+            im = im.convert("RGBA")
+            l = PixelLayer.frompil(im.convert("RGB"), psd, TAG_PREFIXE + nom, int(y), int(x))
+            # vraie transparence du calque : avec une image RGBA, frompil() en ferait un masque de fusion
+            rec, chans = PixelLayer._build_layer_record_and_channels(
+                im, l.name, int(x), int(y), Compression.RLE,
+                version=psd._record.header.version, depth=psd._record.header.depth)
+            l._record.channel_info = rec.channel_info
+            l._channels = chans
+        psd._update_record(); psd.mark_updated()
+        psd.save(path)
 
 
 CIBLE_RE = re.compile(r"^\s*clean\s*[-–—]", re.I)   # "Clean - Unywa", "clean-xxx"...
@@ -159,7 +203,7 @@ def _apply_patches(path, patches):
         t, b, l, r = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         rgba = np.dstack([np.clip(rgb[t:b, l:r], 0, 255).astype(np.uint8), a8[t:b, l:r]])
         if idx is None:
-            idx = next((i for i, ly in enumerate(psd) if is_mask(ly)), len(psd))
+            idx = next((i for i, ly in enumerate(psd) if is_mask(ly) or is_tag(ly)), len(psd))
         psd.insert(idx, PixelLayer.frompil(Image.fromarray(rgba, "RGBA"), psd, OUT_LAYER, int(t), int(l)))
     for l in psd:
         if is_mask(l):

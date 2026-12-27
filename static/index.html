@@ -118,6 +118,39 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 #cursor.rs.erase{background:rgba(255,255,255,.12);border-style:dashed}
 #cursor.rs span{display:block}
 .stage.rs{cursor:none}
+.dropall.img{background:none;align-items:flex-end;padding-bottom:32px}
+.dropall.img span{background:var(--raise);border:1px solid var(--line2);border-radius:10px;padding:8px 16px;font-size:14px}
+#tagsLayer{position:absolute;inset:0;pointer-events:none}
+.tag{position:absolute;touch-action:none}
+.page .tag img{position:static;width:100%;height:100%}
+.page.move #mask{cursor:default}
+.page.move .tag{pointer-events:auto;cursor:move}
+.page.move .tag:hover{outline:1px solid rgba(255,255,255,.7)}
+.page.move .tag.sel{outline:1.5px solid var(--accent)}
+.tag i{display:none;position:absolute;width:12px;height:12px;background:#fff;border:1.5px solid var(--accent);border-radius:3px}
+.page.move .tag.sel i{display:block}
+.tag i[data-c=nw]{left:-7px;top:-7px;cursor:nwse-resize}.tag i[data-c=ne]{right:-7px;top:-7px;cursor:nesw-resize}
+.tag i[data-c=sw]{left:-7px;bottom:-7px;cursor:nesw-resize}.tag i[data-c=se]{right:-7px;bottom:-7px;cursor:nwse-resize}
+.calques{position:absolute;right:20px;bottom:20px;width:232px;z-index:8;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.4);overflow:hidden}
+.calques summary{padding:8px 12px;cursor:pointer;font-size:12px;color:var(--text2)}
+.calques summary b{font-weight:500;color:var(--text)}
+.calques .lst{max-height:240px;overflow:auto;padding:0 6px 6px;display:flex;flex-direction:column;gap:2px}
+.cq{display:flex;align-items:center;gap:8px;min-height:28px;padding:2px 4px 2px 8px;border-radius:6px;font-size:12px;line-height:16px}
+.cq span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cq small{color:var(--muted);font-size:11px;white-space:nowrap}
+.cq.clic{cursor:pointer}.cq.clic:hover{background:var(--panel2)}
+.cq.cur{background:var(--raise);box-shadow:inset 2px 0 0 var(--accent)}
+.cq.off{opacity:.5}
+.cq button{padding:2px 4px;border:0;background:none}
+.calques .pied{padding:0 8px 8px}
+[hidden]{display:none!important}
+.mestags{position:absolute;left:20px;top:68px;width:min(520px,calc(100% - 40px));max-height:calc(100% - 96px);z-index:9;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.mestags header{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 16px;border-bottom:1px solid var(--line)}
+.mestags header b{flex:1}
+.mestags .grille{overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.mestags .grille button{flex-direction:column;padding:8px;gap:6px;font-size:12px;line-height:16px}
+.mestags .grille img{width:100%;height:84px;object-fit:contain;border-radius:4px;background:repeating-conic-gradient(#d4d4d6 0 25%,#f4f4f5 0 50%) 0 0/16px 16px}
+.mestags .hint{margin:0;padding:0 16px 12px}
 .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:40px}
 .empty b{display:block;color:var(--text);font-size:16px;line-height:24px;margin-bottom:4px}
 .zcard{padding:16px;border-bottom:1px solid var(--line)}
@@ -192,6 +225,8 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></symbol>
+  <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 2v20"/><path d="M2 12h20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
 </svg>
 <div class="app" id="app">
@@ -233,6 +268,8 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       <div class="tools">
         <button id="tBrush" class="on" title="B"><svg class="i"><use href="#i-brush"/></svg>Pinceau</button>
         <button id="tErase" title="E"><svg class="i"><use href="#i-eraser"/></svg>Gomme</button>
+        <button id="tMove" title="V — déplacer les tags de ta team"><svg class="i"><use href="#i-move"/></svg>Déplacer</button>
+        <button id="tTag" title="T — choisir un tag de ta team et le poser sur la page"><svg class="i"><use href="#i-image"/></svg>Mes tags</button>
         <button id="undo" title="Ctrl+Z"><svg class="i"><use href="#i-undo"/></svg>Annuler</button>
         <button id="clear"><svg class="i"><use href="#i-trash"/></svg>Effacer tout</button>
       </div>
@@ -240,7 +277,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       <label class="row check" style="margin-top:8px" title="Fais le tour d'un texte ou d'un élément : l'intérieur se colorie tout seul. Avec la gomme, tout l'intérieur est effacé. Ctrl+Z retire d'abord le remplissage, puis le trait."><input type="checkbox" id="oEntoure" checked><span>Remplir ce que j'entoure</span></label>
       <label class="row check" style="margin-top:8px" title="Pour un texte posé sur un décor : entoure-le sans toucher les lettres, l'appli ne garde que les lettres avec leur contour et leur lueur. L'IA a moins de décor à refaire. Ctrl+Z reprend toute la zone."><input type="checkbox" id="oLettres"><span>…et n'y garder que les lettres</span></label>
       <div class="hint">Détecte, puis corrige : gomme ce qu'il faut garder, peins ou entoure ce qui manque, contour compris. Le texte des bulles unies est rempli sans IA.</div>
-      <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span><span><kbd>Alt</kbd> + molette zoom</span><span><kbd>Ctrl</kbd> + molette défilement horizontal</span><span>clic droit + glisser taille</span></div>
+      <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>V</kbd> déplacer</span><span><kbd>T</kbd> mes tags</span><span><kbd>Ctrl</kbd>+<kbd>V</kbd> coller un tag</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span><span><kbd>Alt</kbd> + molette zoom</span><span><kbd>Ctrl</kbd> + molette défilement horizontal</span><span>clic droit + glisser taille</span></div>
     </div>
 
     <div class="sec">
@@ -287,9 +324,16 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
         <canvas id="preview"></canvas>
         <canvas id="mask"></canvas>
         <div id="zonesLayer"></div>
+        <div id="tagsLayer"></div>
       </div>
       <div class="empty" id="empty"><div><b>Ouvre un PSD</b>Glisse des PSD dans la fenêtre, ou ouvre un dossier à gauche</div></div>
     </div>
+    <div class="mestags" id="mesTags" hidden><header><b>Mes tags</b><button id="tagAdd"><svg class="i"><use href="#i-plus"/></svg>Ajouter</button><button id="tagsClose" class="ic" title="Fermer" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button></header>
+      <div class="grille" id="tagsGrille"></div>
+      <div class="hint">Clique un tag pour le poser sur la page. Pour une image à usage unique, glisse-la sur la page ou colle-la.</div></div>
+    <details class="calques" id="calques" open hidden><summary>Calque : <b id="calqueActif"></b></summary>
+      <div class="lst" id="calquesListe"></div>
+      <div class="pied"><button class="full" id="tagsSave" hidden title="Écrit chaque tag dans son propre calque du PSD">Enregistrer les tags</button></div></details>
   </main>
 
   <section class="results" id="results">
@@ -301,7 +345,8 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
   </section>
 </div>
 <div id="cursor"><span></span></div>
-<div class="dropall" id="dropAll">Lâche les PSD pour les ouvrir</div>
+<div class="dropall" id="dropAll"><span></span></div>
+<input type="file" id="pickTag" accept="image/png,image/jpeg,image/webp" multiple hidden>
 <div class="toast" id="toast"></div>
 <div class="big" id="big"><img alt=""></div>
 <div class="perf" id="queue"><header><b>File d'attente</b><button id="queueClose" class="ic" title="Fermer" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button></header>
@@ -374,7 +419,7 @@ function uploadOne(file, handle){
 }
 async function importFiles(list){  // list : [{file, handle}]
   list=list.filter(x=>x.file && /\.psd$/i.test(x.file.name));
-  if(!list.length){ status('Glisse des fichiers .psd',true); return }
+  if(!list.length){ status('Glisse des fichiers .psd, ou des images PNG / JPEG à poser sur la page ouverte',true); return }
   let first=null;
   for(const x of list){ try{ const e=await uploadOne(x.file,x.handle); first=first||e }catch(e){ status(e.message,true) } }
   $('#bar').style.width='0';
@@ -382,7 +427,10 @@ async function importFiles(list){  // list : [{file, handle}]
 }
 // glisser-deposer sur toute la fenetre
 let dragDepth=0;
-addEventListener('dragenter',e=>{ if([...e.dataTransfer.types].includes('Files')){ dragDepth++; $('#dropAll').classList.add('on') } });
+const estImage=t=>/^image\/(png|jpeg|webp)$/.test(t);
+addEventListener('dragenter',e=>{ if(![...e.dataTransfer.types].includes('Files')) return; dragDepth++;
+  const it=[...e.dataTransfer.items], im=!!st.doc&&it.length>0&&it.every(i=>estImage(i.type)), d=$('#dropAll');
+  d.classList.toggle('img',im); d.firstElementChild.textContent=im?'Lâche l\'image là où tu veux la poser':'Lâche les PSD pour les ouvrir'; d.classList.add('on') });
 addEventListener('dragleave',()=>{ if(--dragDepth<=0){ dragDepth=0; $('#dropAll').classList.remove('on') } });
 addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{
@@ -390,6 +438,8 @@ addEventListener('drop',e=>{
   const items=[...e.dataTransfer.items].filter(i=>i.kind==='file');
   const hs=items.map(i=>i.getAsFileSystemHandle ? i.getAsFileSystemHandle().catch(()=>null) : Promise.resolve(null)); // a appeler tout de suite
   const files=items.map(i=>i.getAsFile());
+  const imgs=files.filter(f=>f&&estImage(f.type));
+  if(imgs.length===files.length&&imgs.length) return poserTags(imgs, pos(e));   // que des images : tags de la team
   Promise.all(hs).then(h=>importFiles(files.map((f,k)=>({file:f, handle:h[k]&&h[k].kind==='file'?h[k]:null}))));
 });
 $('#dropBox').onclick=async()=>{
@@ -405,11 +455,12 @@ addEventListener('pagehide',e=>{
   if(!e.persisted&&paths.length) navigator.sendBeacon('/api/upload/fermer',new Blob([JSON.stringify({paths})],{type:'application/json'}));
 });
 function downloadDoc(path){ const a=document.createElement('a'); a.href='/api/download?path='+encodeURIComponent(path); a.download=''; document.body.appendChild(a); a.click(); a.remove() }
-$('#dl').onclick=()=>{ if(st.doc) downloadDoc(st.doc.path) };
+$('#dl').onclick=async()=>{ if(!st.doc) return; const p=st.doc.path; try{ await ecrireTags(p); downloadDoc(p) }catch(e){ status(e.message,true) } };
 function savePage(){  // memorise le masque de la page affichee avant d'en ouvrir une autre
   if(!st.doc) return; const pg=page(st.doc.path); pg.strokes=st.strokes; pg.initMask=st.initMask;
 }
 async function openDoc(path){
+  const autre=!st.doc||st.doc.path!==path;
   savePage(); status('Ouverture…');
   try{
     const r=await api('/api/open',{path});
@@ -421,10 +472,12 @@ async function openDoc(path){
     resetResults(); st.job=pg.job; st.choices=pg.choices;
     st.strokes=pg.strokes; st.initMask=pg.initMask;
     if(!pg.loaded && r.mask){ const m=new Image(); await new Promise(ok=>{ m.onload=ok; m.src=r.mask }); st.initMask=pg.initMask=m }
-    pg.loaded=true; redrawMask();
+    pg.calques=r.calques||[]; if(!pg.tags){ pg.tags=await Promise.all((r.tags||[]).map(chargerTag)); pg.tagsHist=[]; pg.tagsModif=false }
+    st.tagSel=null; pg.loaded=true; redrawMask();
     await new Promise((ok,ko)=>{ img.onload=ok; img.onerror=()=>ko(new Error('Image illisible')); img.src=`/api/image?path=${encodeURIComponent(path)}&v=${r.v}` });
     $('#empty').style.display='none'; $('#page').style.display='block';
-    fit(); $('#gen').disabled=!!(st.job&&st.job.state==='en cours'); $('#detect').disabled=false;
+    fit(); if(autre) stage.scrollTop=stage.scrollLeft=0;   // nouvelle page : on repart du haut
+    drawTags(); $('#gen').disabled=!!(st.job&&st.job.state==='en cours'); $('#detect').disabled=false;
     status(r.mask&&!pg.strokes.length ? 'Calque « masque » du PSD chargé.' : '');
     if(st.job) poll();  // reaffiche les versions deja generees (ou la progression) de cette page
   }catch(e){ status(e.message,true) }
@@ -462,11 +515,12 @@ function applyWheel(){
 }
 
 // ---------- masque ----------
-function setTool(t){ st.tool=t; $('#tBrush').classList.toggle('on',t==='brush'); $('#tErase').classList.toggle('on',t==='erase') }
+function setTool(t){ st.tool=t; for(const [b,n] of [['#tBrush','brush'],['#tErase','erase'],['#tMove','move']]) $(b).classList.toggle('on',t===n);
+  $('#page').classList.toggle('move',t==='move'); if(t==='move') cursorEl.style.display='none'; else st.tagSel=null; drawTags() }
 function setSize(v){ st.size=Math.max(4,Math.min(150,Math.round(v))); $('#size').value=st.size; $('#sizeV').textContent=st.size+' px'; sizeCursor() }
-$('#tBrush').onclick=()=>setTool('brush'); $('#tErase').onclick=()=>setTool('erase');
+$('#tBrush').onclick=()=>setTool('brush'); $('#tErase').onclick=()=>setTool('erase'); $('#tMove').onclick=()=>setTool('move');
 $('#size').oninput=e=>setSize(+e.target.value);
-$('#undo').onclick=()=>{  // trait qui entoure : reprend toute la zone, puis retire le remplissage, puis le trait
+$('#undo').onclick=()=>{ if(st.tool==='move') return annulerTag();  // trait qui entoure : reprend toute la zone, puis retire le remplissage, puis le trait
   const s=st.strokes[st.strokes.length-1]; if(s&&s.lettres) s.lettres=null; else if(s&&s.plein) s.plein=null; else st.strokes.pop(); redrawMask() };
 $('#clear').onclick=()=>{ st.strokes=[]; st.initMask=null; redrawMask() };
 
@@ -547,13 +601,13 @@ $('#detect').onclick=async()=>{
 function pos(e){ const r=mask.getBoundingClientRect(); return [(e.clientX-r.left)/st.zoom,(e.clientY-r.top)/st.zoom] }
 let cur=null;
 mask.addEventListener('pointerdown',e=>{
-  if(e.button!==0) return; try{ mask.setPointerCapture(e.pointerId) }catch(_){}
+  if(e.button!==0) return; if(st.tool==='move'){ st.tagSel=null; drawTags(); return } try{ mask.setPointerCapture(e.pointerId) }catch(_){}
   cur={tool:st.tool,size:st.size,pts:[pos(e)]}; st.strokes.push(cur); drawSeg(cur,cur.pts[0],cur.pts[0]);
 });
 function showCursor(x,y){ cursorEl.style.display='block'; cursorEl.style.left=x+'px'; cursorEl.style.top=y+'px'; sizeCursor() }
 function sizeCursor(){ cursorEl.style.width=cursorEl.style.height=st.size*st.zoom+'px'; cursorEl.firstChild.textContent=st.size+' px' }
 mask.addEventListener('pointermove',e=>{
-  if(rs) return; showCursor(e.clientX,e.clientY);
+  if(rs||st.tool==='move') return; showCursor(e.clientX,e.clientY);
   if(!cur) return; const p=pos(e); drawSeg(cur,cur.pts[cur.pts.length-1],p); cur.pts.push(p);
 });
 mask.addEventListener('pointerup',()=>{
@@ -583,7 +637,7 @@ mask.addEventListener('pointerleave',()=>{ if(!rs) cursorEl.style.display='none'
 let rs=null;
 stage.addEventListener('contextmenu',e=>e.preventDefault());
 stage.addEventListener('pointerdown',e=>{
-  if(e.button!==2||!st.doc||cur) return;
+  if(e.button!==2||!st.doc||cur||st.tool==='move') return;
   e.preventDefault(); try{ stage.setPointerCapture(e.pointerId) }catch(_){}
   rs={x0:e.clientX, s0:st.size};
   cursorEl.classList.add('rs'); cursorEl.classList.toggle('erase',st.tool==='erase'); stage.classList.add('rs');
@@ -595,6 +649,134 @@ stage.addEventListener('pointerup',e=>{ if(e.button===2) endResize() });
 stage.addEventListener('lostpointercapture',endResize);
 function maskEmpty(){ return canvasEmpty(mctx) }
 function toggleMask(){ st.showMask=!st.showMask; mask.style.opacity=st.showMask?.5:0 }
+
+// ---------- tags de la team + calques ----------
+// page(path).tags : [{id,nom,src,w0,h0,x,y,w,h}] du plus bas au plus haut, en pixels de la page. src = image d'origine :
+// changer la taille plusieurs fois n'abime rien, le serveur reduit l'image une seule fois, a l'enregistrement.
+let tagId=0;
+const tagsDe=()=>st.doc?(page(st.doc.path).tags||[]):[];
+const tagSel=()=>tagsDe().find(t=>t.id===st.tagSel);
+const txt=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+async function chargerTag(t){ return {id:++tagId, nom:t.nom, src:t.png, w0:t.w, h0:t.h, x:t.x, y:t.y, w:t.w, h:t.h} }
+function avantModif(){ const pg=page(st.doc.path); pg.tagsHist.push(pg.tags.map(t=>({...t}))); if(pg.tagsHist.length>50) pg.tagsHist.shift() }
+function apresModif(){ page(st.doc.path).tagsModif=true; drawTags() }
+function annulerTag(){ if(!st.doc) return; const pg=page(st.doc.path), h=pg.tagsHist.pop(); if(!h){ status('Aucun tag à annuler. Pour annuler un trait, reprends le pinceau (B).'); return } pg.tags=h; if(!tagSel()) st.tagSel=null; apresModif() }
+async function lireImage(f){  // -> PNG (data URL) : un JPEG ou un WebP est converti, la transparence est gardee
+  const u=URL.createObjectURL(f);
+  try{ const im=new Image(); await new Promise((ok,ko)=>{ im.onload=ok; im.onerror=()=>ko(new Error('Image illisible : '+f.name)); im.src=u });
+    const k=Math.min(1,4096/Math.max(im.naturalWidth,im.naturalHeight)), c=document.createElement('canvas');
+    c.width=Math.max(1,Math.round(im.naturalWidth*k)); c.height=Math.max(1,Math.round(im.naturalHeight*k)); c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    return rogner(c) }
+  finally{ URL.revokeObjectURL(u) }
+}
+function rogner(c){  // enleve les marges entierement transparentes : le cadre colle au dessin
+  const W=c.width, H=c.height, d=c.getContext('2d').getImageData(0,0,W,H).data; let x0=W,y0=H,x1=-1,y1=-1;
+  for(let y=0;y<H;y++) for(let x=0;x<W;x++) if(d[4*(y*W+x)+3]>2){ if(x<x0) x0=x; if(x>x1) x1=x; if(y<y0) y0=y; y1=y }
+  if(x1<0||(x1-x0+1===W&&y1-y0+1===H)) return {src:c.toDataURL('image/png'),w0:W,h0:H};
+  const r=document.createElement('canvas'); r.width=x1-x0+1; r.height=y1-y0+1; r.getContext('2d').drawImage(c,-x0,-y0);
+  return {src:r.toDataURL('image/png'),w0:r.width,h0:r.height};
+}
+async function poserTags(files, at){  // at : point de la page (centre du tag) ; sinon au milieu de ce qu'on voit
+  if(!st.doc){ status('Ouvre d\'abord un PSD, puis glisse ton tag sur la page.',true); return }
+  const path=st.doc.path, W=mask.width, H=mask.height;
+  if(!at){ const c=stageCenter(); at=pos({clientX:c[0],clientY:c[1]}) }
+  const lus=[]; for(const f of files){ try{ lus.push([f,await lireImage(f)]) }catch(e){ status(e.message,true) } }
+  if(!lus.length||!st.doc||st.doc.path!==path) return;
+  avantModif();
+  lus.forEach(([f,im],i)=>{
+    const k=Math.min(1,W/im.w0), w=Math.max(1,Math.round(im.w0*k)), h=Math.max(1,Math.round(im.h0*k));   // jamais plus large que la page
+    const x=Math.round(Math.max(0,Math.min(W-w,at[0]-w/2+20*i))), y=Math.round(Math.max(0,Math.min(Math.max(0,H-h),at[1]-h/2+20*i)));
+    const t={id:++tagId, nom:(f.name||'').replace(/\.[^.]+$/,'')||'tag', ...im, x, y, w, h}; tagsDe().push(t); st.tagSel=t.id });
+  setTool('move'); apresModif(); status('Tag posé : glisse-le pour le déplacer, tire un coin pour changer sa taille, Suppr pour l\'enlever.');
+}
+// Mes tags : les images du dossier tags_equipe/, posees d'un clic
+async function mesTags(ouvrir){
+  const m=$('#mesTags'); m.hidden=!ouvrir; if(!ouvrir) return;
+  try{
+    const l=await api('/api/mes_tags'), g=$('#tagsGrille'); g.innerHTML=l.length?'':'<div class="hint">Aucun tag pour l\'instant : clique sur « Ajouter ».</div>';
+    for(const t of l){ const b=document.createElement('button'), u='/api/mes_tags/'+encodeURIComponent(t.fichier);
+      b.innerHTML=`<img alt="" src="${u}"><span>${txt(t.nom)}</span>`;
+      b.onclick=async()=>{ if(!st.doc){ status('Ouvre d\'abord un PSD, puis choisis ton tag.',true); return }
+        try{ const r=await fetch(u); if(!r.ok) throw new Error('Tag introuvable : '+t.nom); const f=new File([await r.blob()],t.fichier); mesTags(false); await poserTags([f]) }catch(e){ status(e.message,true) } };
+      g.appendChild(b) }
+  }catch(e){ status(e.message,true) }
+}
+$('#tTag').onclick=()=>mesTags($('#mesTags').hidden); $('#tagsClose').onclick=()=>mesTags(false); $('#tagAdd').onclick=()=>$('#pickTag').click();
+$('#pickTag').onchange=async e=>{
+  const fs=[...e.target.files]; e.target.value='';
+  for(const f of fs){ try{ const r=await fetch('/api/mes_tags?nom='+encodeURIComponent(f.name),{method:'PUT',body:f}); if(!r.ok) throw new Error((await r.json().catch(()=>({}))).detail||r.statusText) }catch(e){ status(e.message,true) } }
+  mesTags(true);
+};
+addEventListener('paste',e=>{
+  if(e.target.matches&&e.target.matches('input,textarea')) return;
+  const fs=[...(e.clipboardData?.files||[])].filter(f=>estImage(f.type)); if(!fs.length) return;
+  e.preventDefault(); poserTags(fs);
+});
+function placer(d,t){ const W=mask.width, H=mask.height; Object.assign(d.style,{left:100*t.x/W+'%',top:100*t.y/H+'%',width:100*t.w/W+'%',height:100*t.h/H+'%'}) }
+function drawTags(){
+  const L=$('#tagsLayer'), ts=tagsDe(), la=new Map([...L.children].map(d=>[+d.dataset.id,d]));
+  ts.forEach((t,i)=>{ let d=la.get(t.id); la.delete(t.id);
+    if(!d){ d=document.createElement('div'); d.className='tag'; d.dataset.id=t.id; d.innerHTML='<img alt="" draggable="false"><i data-c="nw"></i><i data-c="ne"></i><i data-c="sw"></i><i data-c="se"></i>'; d.firstChild.src=t.src }
+    placer(d,t); d.classList.toggle('sel',t.id===st.tagSel); if(L.children[i]!==d) L.insertBefore(d,L.children[i]||null) });
+  la.forEach(d=>d.remove()); drawCalques();
+}
+let prise=null;   // tag en cours de deplacement ou de changement de taille
+$('#tagsLayer').addEventListener('pointerdown',e=>{
+  const d=e.target.closest('.tag'); if(!d||e.button!==0) return; e.preventDefault(); try{ d.setPointerCapture(e.pointerId) }catch(_){}
+  st.tagSel=+d.dataset.id; const t=tagSel(); drawTags(); prise={t:{...t}, id:t.id, d, p:pos(e), coin:e.target.dataset.c, bouge:false};
+});
+$('#tagsLayer').addEventListener('pointermove',e=>{
+  if(!prise) return; const t=tagSel(), a=prise.t, p=pos(e), dx=p[0]-prise.p[0], dy=p[1]-prise.p[1];
+  if(!t||t.id!==prise.id) return;
+  if(!prise.bouge){ if(Math.hypot(dx,dy)*st.zoom<3) return; prise.bouge=true; avantModif() }
+  if(prise.coin){  // le coin oppose ne bouge pas, les proportions sont gardees
+    const g=prise.coin[1]==='w', h=prise.coin[0]==='n', kw=(a.w+(g?-dx:dx))/a.w, kh=(a.h+(h?-dy:dy))/a.h;
+    const k=Math.max(8/Math.min(a.w,a.h), Math.min(4*mask.width/Math.max(a.w,a.h), Math.abs(kw-1)>Math.abs(kh-1)?kw:kh));
+    t.w=Math.max(1,Math.round(a.w*k)); t.h=Math.max(1,Math.round(a.h*k)); t.x=g?a.x+a.w-t.w:a.x; t.y=h?a.y+a.h-t.h:a.y;
+  } else {   // un bout reste toujours dans la page : impossible de le perdre
+    t.x=Math.round(Math.max(10-t.w,Math.min(mask.width-10,a.x+dx))); t.y=Math.round(Math.max(10-t.h,Math.min(mask.height-10,a.y+dy)));
+  }
+  placer(prise.d,t);
+});
+for(const n of ['pointerup','pointercancel']) $('#tagsLayer').addEventListener(n,()=>{ const p=prise; prise=null; if(p&&p.bouge) apresModif() });
+function enleverTag(id){ avantModif(); const pg=page(st.doc.path); pg.tags=pg.tags.filter(t=>t.id!==id); if(st.tagSel===id) st.tagSel=null; apresModif() }
+function bougerTag(dx,dy){ const t=tagSel(); if(!t) return; avantModif(); t.x=Math.max(10-t.w,Math.min(mask.width-10,t.x+dx)); t.y=Math.max(10-t.h,Math.min(mask.height-10,t.y+dy)); apresModif() }
+function drawCalques(){  // comme dans Photoshop : du plus haut au plus bas, le calque sur lequel on travaille est en couleur
+  const c=$('#calques'); c.hidden=!st.doc; if(!st.doc) return;
+  const pg=page(st.doc.path), sel=tagSel(), peint=st.tool!=='move', cible=(pg.calques||[]).some(q=>q.cible);
+  $('#calqueActif').textContent=sel?sel.nom:peint?`Masque (${st.tool==='erase'?'gomme':'pinceau'})`:'aucun';
+  const li=[...(pg.tags||[])].reverse().map(t=>`<div class="cq clic${t===sel?' cur':''}" data-tag="${t.id}"><span title="${txt(t.nom)}">${txt(t.nom)}</span><small>tag</small><button title="Enlever ce tag" aria-label="Enlever ce tag"><svg class="i"><use href="#i-x"/></svg></button></div>`);
+  li.push(`<div class="cq clic${peint?' cur':''}" data-masque="1"><span>Masque</span><small>ce que tu peins</small></div>`);
+  if(!cible) li.push('<div class="cq off"><span>Clean texte</span><small>sera créé</small></div>');
+  for(const q of pg.calques||[]) li.push(`<div class="cq${q.visible?'':' off'}"><span title="${txt(q.nom)}">${txt(q.nom)}</span><small>${q.cible?'résultat ici':q.groupe?'groupe':q.visible?'':'caché'}</small></div>`);
+  $('#calquesListe').innerHTML=li.join(''); $('#tagsSave').hidden=!pg.tagsModif;
+}
+$('#calquesListe').onclick=e=>{
+  const l=e.target.closest('.cq'); if(!l) return;
+  if(l.dataset.masque) return setTool('brush');
+  if(!l.dataset.tag) return; const id=+l.dataset.tag;
+  if(e.target.closest('button')) return enleverTag(id);
+  setTool('move'); st.tagSel=id; drawTags(); const t=tagSel(), haut=t.y*st.zoom, vu=stage.scrollTop;
+  if(haut+t.h*st.zoom<vu||haut>vu+stage.clientHeight-48) stage.scrollTo({top:haut-80,behavior:'smooth'});
+};
+async function ecrireTags(path, dest=''){  // ecrit les tags dans le PSD du serveur, s'ils ont change
+  const pg=st.pages[path]; if(!pg||!pg.tagsModif) return null;
+  const envoi=pg.tags, etat=JSON.stringify(envoi.map(t=>[t.id,t.x,t.y,t.w,t.h]));
+  const r=await api('/api/tags',{path, dest, tags:envoi.map(t=>({nom:t.nom,png:t.src,x:t.x,y:t.y,w:t.w,h:t.h}))});
+  if(JSON.stringify(pg.tags.map(t=>[t.id,t.x,t.y,t.w,t.h]))===etat) pg.tagsModif=false;   // rien n'a bouge pendant l'envoi
+  drawCalques(); return r;
+}
+$('#tagsSave').onclick=async()=>{
+  const path=st.doc.path, b=$('#tagsSave'); b.disabled=true;
+  try{
+    const canWrite=await askWrite(path); status('Écriture des tags…');
+    const r=await ecrireTags(path,$('#outDir').value.trim()); if(!r) return;
+    const where=await livrer(path, r.copie, canWrite, false);
+    const pg=page(path); if(!pg.job) setBadge(path,'enregistré','ok');
+    toast(`Tags enregistrés ${where}`); status('Tags enregistrés, chacun dans son calque.');
+  }catch(e){ status(e.message,true) } finally{ b.disabled=false }
+};
+addEventListener('beforeunload',e=>{ if(Object.values(st.pages).some(p=>p.tagsModif)) e.preventDefault() });
 
 // ---------- generation ----------
 function syncQuality(){
@@ -782,15 +964,22 @@ async function askWrite(path){  // permission de reecrire le fichier d'origine (
   try{ return (await fe.handle.queryPermission({mode:'readwrite'}))==='granted' || (await fe.handle.requestPermission({mode:'readwrite'}))==='granted' }catch(e){ return false }
 }
 async function applyPage(path, canWrite, inBatch){
-  const pg=page(path), fe=st.files.find(x=>x.path===path);
+  const pg=page(path);
   // choix par defaut (version 1 partout, bulles incluses) completes par ceux faits a la main
   const j=await api('/api/job/'+pg.job.id), choices={};
   j.zones.forEach((z,i)=>choices[i]=z.seeds[0]); if(j.nbulles) choices.bulles=1;
   Object.assign(choices, pg.choices);
   const dest=$('#outDir').value.trim();
+  await ecrireTags(path);
   const r=await api('/api/apply',{job:pg.job.id, choices, dest});
-  let where='dans le PSD';
-  if(r.copie) where='dans '+dest;
+  const where=await livrer(path, r.copie, canWrite, inBatch);
+  pg.job=null; pg.choices={}; pg.strokes=[]; pg.initMask=null; setBadge(path,'enregistré','ok');
+  if(st.doc&&st.doc.path===path){ st.strokes=pg.strokes; st.initMask=null }
+  return {r, where};
+}
+async function livrer(path, copie, canWrite, inBatch){  // remet le PSD ecrit par le serveur a l'utilisateur ; dit ou
+  const fe=st.files.find(x=>x.path===path); let where='dans le PSD';
+  if(copie) where='dans '+$('#outDir').value.trim();
   else if(fe&&fe.drop){
     let ok=false;
     if(canWrite){ try{
@@ -800,9 +989,7 @@ async function applyPage(path, canWrite, inBatch){
     if(!ok && !inBatch){ downloadDoc(path); where='(PSD téléchargé)' }
     if(!ok && inBatch) where='(à récupérer avec « Tout télécharger »)';
   }
-  pg.job=null; pg.choices={}; pg.strokes=[]; pg.initMask=null; setBadge(path,'enregistré','ok');
-  if(st.doc&&st.doc.path===path){ st.strokes=pg.strokes; st.initMask=null }
-  return {r, where};
+  return where;
 }
 $('#apply').onclick=async()=>{
   $('#apply').disabled=true; const path=st.doc.path;
@@ -888,8 +1075,9 @@ $('#bApply').onclick=async()=>{
   });
 };
 
-$('#bZip').onclick=()=>{
+$('#bZip').onclick=async()=>{
   const ps=savedPaths(); if(!ps.length) return;
+  try{ for(const p of ps) await ecrireTags(p) }catch(e){ status(e.message,true); return }
   const a=document.createElement('a'); a.href='/api/zip?paths='+encodeURIComponent(JSON.stringify(ps)); a.download='pages_nettoyees.zip';
   document.body.appendChild(a); a.click(); a.remove(); status(`Préparation du zip de ${ps.length} page(s)… le téléchargement va démarrer.`);
 };
@@ -967,6 +1155,7 @@ $('#qAdd').onclick=async()=>{
     dest:$('#outDir').value.trim()};
   try{
     const b=$('#qAdd'); b.disabled=true;
+    for(const p of paths) await ecrireTags(p);   // la file ecrit dans le PSD : les tags doivent deja y etre
     await api('/api/file',body);
     try{ if(window.Notification&&Notification.permission==='default') Notification.requestPermission() }catch(_){}
     toast(`${paths.length} page(s) ajoutée(s) à la file d'attente${Object.keys(masques).length?` (${Object.keys(masques).length} avec leur masque)`:''}`);
@@ -1019,12 +1208,16 @@ document.addEventListener('keydown',e=>{
   if(e.target.matches('input,textarea')) return;
   if(e.key==='b'||e.key==='B') setTool('brush');
   else if(e.key==='e'||e.key==='E') setTool('erase');
+  else if((e.key==='v'||e.key==='V')&&!e.ctrlKey&&!e.metaKey) setTool('move');
+  else if(st.tool==='move'&&tagSel()&&(e.key==='Delete'||e.key==='Backspace')){ e.preventDefault(); enleverTag(st.tagSel) }
+  else if(st.tool==='move'&&tagSel()&&/^Arrow/.test(e.key)){ e.preventDefault(); const n=e.shiftKey?10:1; bougerTag(e.key==='ArrowLeft'?-n:e.key==='ArrowRight'?n:0, e.key==='ArrowUp'?-n:e.key==='ArrowDown'?n:0) }
   else if(e.key==='[') setSize(st.size/1.2);
   else if(e.key===']') setSize(st.size*1.2);
   else if(e.key==='m'||e.key==='M') toggleMask();
   else if(e.key==='a'||e.key==='A') toggleBefore();
   else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){ e.preventDefault(); $('#undo').click() }
-  else if(e.key==='Escape'){ $('#big').style.display='none'; $('#queue').classList.remove('on') }
+  else if((e.key==='t'||e.key==='T')&&!e.ctrlKey&&!e.metaKey) $('#tTag').click();
+  else if(e.key==='Escape'){ mesTags(false); $('#big').style.display='none'; $('#queue').classList.remove('on') }
 });
 
 // ---------- demarrage ----------

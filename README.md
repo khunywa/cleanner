@@ -106,6 +106,7 @@ Le bouton **File** du haut montre l'avancement page par page. Il permet aussi d'
 | Pinceau / gomme | `B` / `E` |
 | Déplacer les tags de ta team | `V`, puis glisser ; flèches = 1 px (`Maj` = 10 px), `Suppr` = enlever |
 | Coller un tag de ta team | `Ctrl+V` |
+| Transformer un tag (étirer, tourner) | `Ctrl+T` ; `Maj` = proportions libres (ou angle par 15°), `Alt` = depuis le centre, `Entrée` = valider, `Échap` = annuler |
 | Taille de l'outil | `[` et `]`, ou clic droit maintenu + glisser à gauche ou à droite |
 | Afficher ou cacher le masque | `M` |
 | Avant / après | `A` |
@@ -113,6 +114,8 @@ Le bouton **File** du haut montre l'avancement page par page. Il permet aussi d'
 | Zoomer autour du curseur | `Alt` + molette |
 | Défiler horizontalement | `Ctrl` + molette |
 | Défiler verticalement | molette |
+
+`Ctrl+T` marche dans la fenêtre ouverte par `lancer_app.bat` (Chrome, Edge ou Brave). Dans un onglet normal, le navigateur garde ce raccourci pour lui : utilise `Ctrl+Alt+T` ou le bouton *Transformer*. Pour revenir à un onglet au lancement : variable `CLEAN_ONGLET=1`.
 
 ### En ligne de commande
 

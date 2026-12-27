@@ -131,6 +131,15 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 .page.move .tag.sel i{display:block}
 .tag i[data-c=nw]{left:-7px;top:-7px;cursor:nwse-resize}.tag i[data-c=ne]{right:-7px;top:-7px;cursor:nesw-resize}
 .tag i[data-c=sw]{left:-7px;bottom:-7px;cursor:nesw-resize}.tag i[data-c=se]{right:-7px;bottom:-7px;cursor:nwse-resize}
+.tag i[data-c=n],.tag i[data-c=s]{left:calc(50% - 6px)}.tag i[data-c=e],.tag i[data-c=w]{top:calc(50% - 6px)}
+.tag i[data-c=n]{top:-7px}.tag i[data-c=s]{bottom:-7px}.tag i[data-c=w]{left:-7px}.tag i[data-c=e]{right:-7px}
+.page.move:not(.transfo) .tag.sel i.cote{display:none}
+.stage.transfo,.page.transfo #mask{cursor:grab}
+.page.transfo .tag:not(.sel){pointer-events:none}
+.transfo-bar{position:absolute;left:50%;top:68px;transform:translateX(-50%);z-index:8;display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.4);font-size:12px;white-space:nowrap}
+.transfo-bar label{display:flex;align-items:center;gap:6px}
+.transfo-bar input[type=number]{width:68px;padding:4px 6px}
+.calques .pied{display:flex;flex-direction:column;gap:6px}
 .calques{position:absolute;right:20px;bottom:20px;width:232px;z-index:8;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.4);overflow:hidden}
 .calques summary{padding:8px 12px;cursor:pointer;font-size:12px;color:var(--text2)}
 .calques summary b{font-weight:500;color:var(--text)}
@@ -277,7 +286,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       <label class="row check" style="margin-top:8px" title="Fais le tour d'un texte ou d'un élément : l'intérieur se colorie tout seul. Avec la gomme, tout l'intérieur est effacé. Ctrl+Z retire d'abord le remplissage, puis le trait."><input type="checkbox" id="oEntoure" checked><span>Remplir ce que j'entoure</span></label>
       <label class="row check" style="margin-top:8px" title="Pour un texte posé sur un décor : entoure-le sans toucher les lettres, l'appli ne garde que les lettres avec leur contour et leur lueur. L'IA a moins de décor à refaire. Ctrl+Z reprend toute la zone."><input type="checkbox" id="oLettres"><span>…et n'y garder que les lettres</span></label>
       <div class="hint">Détecte, puis corrige : gomme ce qu'il faut garder, peins ou entoure ce qui manque, contour compris. Le texte des bulles unies est rempli sans IA.</div>
-      <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>V</kbd> déplacer</span><span><kbd>T</kbd> mes tags</span><span><kbd>Ctrl</kbd>+<kbd>V</kbd> coller un tag</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span><span><kbd>Alt</kbd> + molette zoom</span><span><kbd>Ctrl</kbd> + molette défilement horizontal</span><span>clic droit + glisser taille</span></div>
+      <div class="keys"><span><kbd>B</kbd> pinceau</span><span><kbd>E</kbd> gomme</span><span><kbd>V</kbd> déplacer</span><span><kbd>T</kbd> mes tags</span><span><kbd>Ctrl</kbd>+<kbd>T</kbd> transformer</span><span><kbd>Ctrl</kbd>+<kbd>V</kbd> coller un tag</span><span><kbd>[</kbd><kbd>]</kbd> taille</span><span><kbd>M</kbd> masque</span><span><kbd>A</kbd> avant / après</span><span><kbd>Alt</kbd> + molette zoom</span><span><kbd>Ctrl</kbd> + molette défilement horizontal</span><span>clic droit + glisser taille</span></div>
     </div>
 
     <div class="sec">
@@ -331,9 +340,14 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
     <div class="mestags" id="mesTags" hidden><header><b>Mes tags</b><button id="tagAdd"><svg class="i"><use href="#i-plus"/></svg>Ajouter</button><button id="tagsClose" class="ic" title="Fermer" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button></header>
       <div class="grille" id="tagsGrille"></div>
       <div class="hint">Clique un tag pour le poser sur la page. Pour une image à usage unique, glisse-la sur la page ou colle-la.</div></div>
+    <div class="transfo-bar" id="transfoBar" hidden>
+      <label>L <input type="number" id="trL" step="1" min="1"> %</label><label>H <input type="number" id="trH" step="1" min="1"> %</label>
+      <label title="Maj pendant que tu tires un coin fait l'inverse"><input type="checkbox" id="trLie" checked> Proportions</label>
+      <label>Angle <input type="number" id="trA" step="1"> °</label>
+      <button id="trNon" title="Échap">Annuler</button><button id="trOui" class="primary" title="Entrée">Valider</button></div>
     <details class="calques" id="calques" open hidden><summary>Calque : <b id="calqueActif"></b></summary>
       <div class="lst" id="calquesListe"></div>
-      <div class="pied"><button class="full" id="tagsSave" hidden title="Écrit chaque tag dans son propre calque du PSD">Enregistrer les tags</button></div></details>
+      <div class="pied"><button class="full" id="tagTransfo" title="Ctrl+T (dans un onglet normal : Ctrl+Alt+T)" hidden>Transformer</button><button class="full" id="tagsSave" hidden title="Écrit chaque tag dans son propre calque du PSD">Enregistrer les tags</button></div></details>
   </main>
 
   <section class="results" id="results">
@@ -461,7 +475,7 @@ function savePage(){  // memorise le masque de la page affichee avant d'en ouvri
 }
 async function openDoc(path){
   const autre=!st.doc||st.doc.path!==path;
-  savePage(); status('Ouverture…');
+  finTransfo(); savePage(); status('Ouverture…');
   try{
     const r=await api('/api/open',{path});
     st.doc={path, w:r.w, h:r.h, v:r.v};
@@ -515,7 +529,7 @@ function applyWheel(){
 }
 
 // ---------- masque ----------
-function setTool(t){ st.tool=t; for(const [b,n] of [['#tBrush','brush'],['#tErase','erase'],['#tMove','move']]) $(b).classList.toggle('on',t===n);
+function setTool(t){ finTransfo(); st.tool=t; for(const [b,n] of [['#tBrush','brush'],['#tErase','erase'],['#tMove','move']]) $(b).classList.toggle('on',t===n);
   $('#page').classList.toggle('move',t==='move'); if(t==='move') cursorEl.style.display='none'; else st.tagSel=null; drawTags() }
 function setSize(v){ st.size=Math.max(4,Math.min(150,Math.round(v))); $('#size').value=st.size; $('#sizeV').textContent=st.size+' px'; sizeCursor() }
 $('#tBrush').onclick=()=>setTool('brush'); $('#tErase').onclick=()=>setTool('erase'); $('#tMove').onclick=()=>setTool('move');
@@ -657,10 +671,10 @@ let tagId=0;
 const tagsDe=()=>st.doc?(page(st.doc.path).tags||[]):[];
 const tagSel=()=>tagsDe().find(t=>t.id===st.tagSel);
 const txt=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
-async function chargerTag(t){ return {id:++tagId, nom:t.nom, src:t.png, w0:t.w, h0:t.h, x:t.x, y:t.y, w:t.w, h:t.h} }
+async function chargerTag(t){ return {id:++tagId, nom:t.nom, src:t.png, w0:t.w, h0:t.h, x:t.x, y:t.y, w:t.w, h:t.h, r:0} }
 function avantModif(){ const pg=page(st.doc.path); pg.tagsHist.push(pg.tags.map(t=>({...t}))); if(pg.tagsHist.length>50) pg.tagsHist.shift() }
 function apresModif(){ page(st.doc.path).tagsModif=true; drawTags() }
-function annulerTag(){ if(!st.doc) return; const pg=page(st.doc.path), h=pg.tagsHist.pop(); if(!h){ status('Aucun tag à annuler. Pour annuler un trait, reprends le pinceau (B).'); return } pg.tags=h; if(!tagSel()) st.tagSel=null; apresModif() }
+function annulerTag(){ if(!st.doc) return; if(transfo) return finTransfo(false); const pg=page(st.doc.path), h=pg.tagsHist.pop(); if(!h){ status('Aucun tag à annuler. Pour annuler un trait, reprends le pinceau (B).'); return } pg.tags=h; if(!tagSel()) st.tagSel=null; apresModif() }
 async function lireImage(f){  // -> PNG (data URL) : un JPEG ou un WebP est converti, la transparence est gardee
   const u=URL.createObjectURL(f);
   try{ const im=new Image(); await new Promise((ok,ko)=>{ im.onload=ok; im.onerror=()=>ko(new Error('Image illisible : '+f.name)); im.src=u });
@@ -682,12 +696,13 @@ async function poserTags(files, at){  // at : point de la page (centre du tag) ;
   if(!at){ const c=stageCenter(); at=pos({clientX:c[0],clientY:c[1]}) }
   const lus=[]; for(const f of files){ try{ lus.push([f,await lireImage(f)]) }catch(e){ status(e.message,true) } }
   if(!lus.length||!st.doc||st.doc.path!==path) return;
+  finTransfo();
   avantModif();
   lus.forEach(([f,im],i)=>{
     const k=Math.min(1,W/im.w0), w=Math.max(1,Math.round(im.w0*k)), h=Math.max(1,Math.round(im.h0*k));   // jamais plus large que la page
     const x=Math.round(Math.max(0,Math.min(W-w,at[0]-w/2+20*i))), y=Math.round(Math.max(0,Math.min(Math.max(0,H-h),at[1]-h/2+20*i)));
-    const t={id:++tagId, nom:(f.name||'').replace(/\.[^.]+$/,'')||'tag', ...im, x, y, w, h}; tagsDe().push(t); st.tagSel=t.id });
-  setTool('move'); apresModif(); status('Tag posé : glisse-le pour le déplacer, tire un coin pour changer sa taille, Suppr pour l\'enlever.');
+    const t={id:++tagId, nom:(f.name||'').replace(/\.[^.]+$/,'')||'tag', ...im, x, y, w, h, r:0}; tagsDe().push(t); st.tagSel=t.id });
+  setTool('move'); apresModif(); status('Tag posé : glisse-le pour le déplacer, tire un coin pour changer sa taille, Ctrl+T pour l\'étirer ou le tourner, Suppr pour l\'enlever.');
 }
 // Mes tags : les images du dossier tags_equipe/, posees d'un clic
 async function mesTags(ouvrir){
@@ -712,35 +727,93 @@ addEventListener('paste',e=>{
   const fs=[...(e.clipboardData?.files||[])].filter(f=>estImage(f.type)); if(!fs.length) return;
   e.preventDefault(); poserTags(fs);
 });
-function placer(d,t){ const W=mask.width, H=mask.height; Object.assign(d.style,{left:100*t.x/W+'%',top:100*t.y/H+'%',width:100*t.w/W+'%',height:100*t.h/H+'%'}) }
+function placer(d,t){ const W=mask.width, H=mask.height; Object.assign(d.style,{left:100*t.x/W+'%',top:100*t.y/H+'%',width:100*t.w/W+'%',height:100*t.h/H+'%',transform:t.r?`rotate(${t.r}deg)`:''});
+  for(const i of d.querySelectorAll('i')){ const [hx,hy]=cote(i.dataset.c), n=Math.round((Math.atan2(hy,hx)*180/Math.PI+t.r)/45); i.style.cursor=['ew','nwse','ns','nesw'][((n%4)+4)%4]+'-resize' } }
+const cote=c=>[c.includes('e')?1:c.includes('w')?-1:0, c.includes('s')?1:c.includes('n')?-1:0];   // sens d'une poignee
+const tourner=(x,y,r)=>{ const a=r*Math.PI/180, c=Math.cos(a), s=Math.sin(a); return [x*c-y*s, x*s+y*c] };
+function borner(t){  // un bout reste toujours dans la page : impossible de le perdre
+  const a=t.r*Math.PI/180, c=Math.abs(Math.cos(a)), s=Math.abs(Math.sin(a)), dx=(t.w*c+t.h*s)/2, dy=(t.w*s+t.h*c)/2;
+  const cx=Math.max(10-dx,Math.min(mask.width-10+dx,t.x+t.w/2)), cy=Math.max(10-dy,Math.min(mask.height-10+dy,t.y+t.h/2));
+  t.x=Math.round(cx-t.w/2); t.y=Math.round(cy-t.h/2);
+}
+const angle=r=>{ r=Math.round((((r+180)%360+360)%360-180)*10)/10; return r||0 };
+const cadre=t=>[t.id,t.x,t.y,t.w,t.h,t.r];
+function tailler(t,a,w,h,hx,hy,centre){  // nouvelle taille ; le cote oppose (ou le centre) ne bouge pas
+  const mx=4*mask.width; t.w=Math.round(Math.max(8,Math.min(mx,w))); t.h=Math.round(Math.max(8,Math.min(mx,h)));
+  const [ox,oy]=centre?[0,0]:tourner(hx*(t.w-a.w)/2, hy*(t.h-a.h)/2, a.r);
+  t.x=Math.round(a.x+a.w/2+ox-t.w/2); t.y=Math.round(a.y+a.h/2+oy-t.h/2);
+}
+// Transformation (Ctrl+T), comme dans Photoshop : etirer, tourner, puis Entree valide (une seule etape a annuler) ou Echap
+let transfo=null;
+function debutTransfo(){
+  if(!st.doc){ status('Ouvre d\'abord un PSD.',true); return }
+  if(transfo) return; if(st.tool!=='move'){ const s=st.tagSel; setTool('move'); st.tagSel=s }
+  if(!tagSel()){ const h=stage.scrollTop/st.zoom, b=h+stage.clientHeight/st.zoom, l=[...tagsDe()].reverse(), t=l.find(t=>t.y<b&&t.y+t.h>h)||l[0]; if(t) st.tagSel=t.id }
+  const t=tagSel(); if(!t){ status('Aucun tag sur cette page : pose-en un avec « Mes tags » (T).',true); return }
+  mesTags(false); const pg=page(st.doc.path); transfo={path:st.doc.path, id:t.id, avant:{...t}, tous:pg.tags.map(t=>({...t}))}; drawTags();
+  status('Tire une poignée pour changer la taille, glisse à l\'extérieur du cadre pour tourner. Entrée valide, Échap annule.');
+}
+function finTransfo(ok=true){
+  const x=transfo; if(!x) return; transfo=null; prise=tourne=null;
+  const pg=page(x.path), t=pg.tags.find(t=>t.id===x.id);
+  if(t&&!ok) Object.assign(t,x.avant);
+  if(t&&String(cadre(t))!==String(cadre(x.avant))){ pg.tagsHist.push(x.tous); pg.tagsModif=true }
+  drawTags(); status(ok?'Transformation validée.':'Transformation annulée.');
+}
+function drawTransfo(){
+  $('#page').classList.toggle('transfo',!!transfo); stage.classList.toggle('transfo',!!transfo); $('#transfoBar').hidden=!transfo; $('#tagTransfo').hidden=!!transfo||!tagSel(); if(!transfo) return;
+  const t=tagSel(), f=(id,v)=>{ const e=$(id); if(document.activeElement!==e) e.value=v };
+  f('#trL',Math.round(1000*t.w/t.w0)/10); f('#trH',Math.round(1000*t.h/t.h0)/10); f('#trA',t.r);
+}
+for(const id of ['#trL','#trH','#trA']) $(id).oninput=e=>{
+  const v=parseFloat(e.target.value), t=tagSel(); if(!transfo||!t||!isFinite(v)) return; const a={...t};
+  if(id==='#trA') t.r=angle(v);
+  else { if(v<=0) return; const l=$('#trLie').checked, w=t.w0*v/100, h=t.h0*v/100; id==='#trL'?tailler(t,a,w,l?a.h*w/a.w:a.h,0,0,true):tailler(t,a,l?a.w*h/a.h:a.w,h,0,0,true) }
+  drawTags();
+};
+$('#transfoBar').onkeydown=e=>{ if(e.key==='Enter'&&e.target.tagName!=='BUTTON'||e.key==='Escape'){ e.preventDefault(); e.stopPropagation(); document.activeElement.blur(); finTransfo(e.key==='Enter') } };
+$('#trOui').onclick=()=>finTransfo(); $('#trNon').onclick=()=>finTransfo(false); $('#tagTransfo').onclick=debutTransfo;
+let tourne=null;   // rotation en cours : on a appuye hors du cadre
+stage.addEventListener('pointerdown',e=>{
+  if(!transfo||e.button!==0||e.target.closest('.tag.sel')) return;
+  const b=stage.getBoundingClientRect(); if(e.clientX>b.left+stage.clientWidth||e.clientY>b.top+stage.clientHeight) return;   // barre de defilement
+  e.preventDefault(); e.stopPropagation(); document.activeElement.blur(); try{ stage.setPointerCapture(e.pointerId) }catch(_){}
+  const t=tagSel(), p=pos(e), c=[t.x+t.w/2,t.y+t.h/2]; tourne={r:t.r, c, a:Math.atan2(p[1]-c[1],p[0]-c[0]), x:e.clientX, y:e.clientY, bouge:false};
+},true);
+stage.addEventListener('pointermove',e=>{
+  if(!tourne) return; if(!tourne.bouge&&Math.hypot(e.clientX-tourne.x,e.clientY-tourne.y)<3) return; tourne.bouge=true;
+  const t=tagSel(), p=pos(e), r=tourne.r+(Math.atan2(p[1]-tourne.c[1],p[0]-tourne.c[0])-tourne.a)*180/Math.PI;
+  t.r=angle(e.shiftKey?Math.round(r/15)*15:r); placer($('.tag.sel'),t); drawTransfo();
+});
+stage.addEventListener('pointerup',()=>{ const x=tourne; tourne=null; if(!x) return; if(x.bouge) drawTags(); else finTransfo() });   // simple clic a cote : valide
+stage.addEventListener('pointercancel',()=>{ tourne=null });
 function drawTags(){
   const L=$('#tagsLayer'), ts=tagsDe(), la=new Map([...L.children].map(d=>[+d.dataset.id,d]));
   ts.forEach((t,i)=>{ let d=la.get(t.id); la.delete(t.id);
-    if(!d){ d=document.createElement('div'); d.className='tag'; d.dataset.id=t.id; d.innerHTML='<img alt="" draggable="false"><i data-c="nw"></i><i data-c="ne"></i><i data-c="sw"></i><i data-c="se"></i>'; d.firstChild.src=t.src }
+    if(!d){ d=document.createElement('div'); d.className='tag'; d.dataset.id=t.id; d.innerHTML='<img alt="" draggable="false"><i data-c="nw"></i><i data-c="ne"></i><i data-c="sw"></i><i data-c="se"></i><i class="cote" data-c="n"></i><i class="cote" data-c="e"></i><i class="cote" data-c="s"></i><i class="cote" data-c="w"></i>'; d.firstChild.src=t.src }
     placer(d,t); d.classList.toggle('sel',t.id===st.tagSel); if(L.children[i]!==d) L.insertBefore(d,L.children[i]||null) });
-  la.forEach(d=>d.remove()); drawCalques();
+  la.forEach(d=>d.remove()); drawTransfo(); drawCalques();
 }
 let prise=null;   // tag en cours de deplacement ou de changement de taille
 $('#tagsLayer').addEventListener('pointerdown',e=>{
-  const d=e.target.closest('.tag'); if(!d||e.button!==0) return; e.preventDefault(); try{ d.setPointerCapture(e.pointerId) }catch(_){}
+  const d=e.target.closest('.tag'); if(!d||e.button!==0) return; e.preventDefault(); if(transfo) document.activeElement.blur(); try{ d.setPointerCapture(e.pointerId) }catch(_){}
   st.tagSel=+d.dataset.id; const t=tagSel(); drawTags(); prise={t:{...t}, id:t.id, d, p:pos(e), coin:e.target.dataset.c, bouge:false};
 });
 $('#tagsLayer').addEventListener('pointermove',e=>{
   if(!prise) return; const t=tagSel(), a=prise.t, p=pos(e), dx=p[0]-prise.p[0], dy=p[1]-prise.p[1];
   if(!t||t.id!==prise.id) return;
-  if(!prise.bouge){ if(Math.hypot(dx,dy)*st.zoom<3) return; prise.bouge=true; avantModif() }
-  if(prise.coin){  // le coin oppose ne bouge pas, les proportions sont gardees
-    const g=prise.coin[1]==='w', h=prise.coin[0]==='n', kw=(a.w+(g?-dx:dx))/a.w, kh=(a.h+(h?-dy:dy))/a.h;
-    const k=Math.max(8/Math.min(a.w,a.h), Math.min(4*mask.width/Math.max(a.w,a.h), Math.abs(kw-1)>Math.abs(kh-1)?kw:kh));
-    t.w=Math.max(1,Math.round(a.w*k)); t.h=Math.max(1,Math.round(a.h*k)); t.x=g?a.x+a.w-t.w:a.x; t.y=h?a.y+a.h-t.h:a.y;
-  } else {   // un bout reste toujours dans la page : impossible de le perdre
-    t.x=Math.round(Math.max(10-t.w,Math.min(mask.width-10,a.x+dx))); t.y=Math.round(Math.max(10-t.h,Math.min(mask.height-10,a.y+dy)));
-  }
-  placer(prise.d,t);
+  if(!prise.bouge){ if(Math.hypot(dx,dy)*st.zoom<3) return; prise.bouge=true; if(!transfo) avantModif() }
+  if(prise.coin){  // Alt : depuis le centre ; Maj : proportions libres
+    const [hx,hy]=cote(prise.coin), [lx,ly]=tourner(dx,dy,-a.r), n=transfo&&e.altKey?2:1;
+    let kw=(a.w+n*hx*lx)/a.w, kh=(a.h+n*hy*ly)/a.h;
+    if(hx&&hy&&(!transfo||$('#trLie').checked!==e.shiftKey)) kw=kh=Math.max(8/Math.min(a.w,a.h), Math.min(4*mask.width/Math.max(a.w,a.h), Math.abs(kw-1)>Math.abs(kh-1)?kw:kh));
+    tailler(t,a,a.w*kw,a.h*kh,hx,hy,n===2);
+  } else { t.x=a.x+dx; t.y=a.y+dy; borner(t) }
+  placer(prise.d,t); drawTransfo();
 });
-for(const n of ['pointerup','pointercancel']) $('#tagsLayer').addEventListener(n,()=>{ const p=prise; prise=null; if(p&&p.bouge) apresModif() });
-function enleverTag(id){ avantModif(); const pg=page(st.doc.path); pg.tags=pg.tags.filter(t=>t.id!==id); if(st.tagSel===id) st.tagSel=null; apresModif() }
-function bougerTag(dx,dy){ const t=tagSel(); if(!t) return; avantModif(); t.x=Math.max(10-t.w,Math.min(mask.width-10,t.x+dx)); t.y=Math.max(10-t.h,Math.min(mask.height-10,t.y+dy)); apresModif() }
+for(const n of ['pointerup','pointercancel']) $('#tagsLayer').addEventListener(n,()=>{ const p=prise; prise=null; if(p&&p.bouge){ borner(tagSel()); transfo?drawTags():apresModif() } });
+function enleverTag(id){ finTransfo(); avantModif(); const pg=page(st.doc.path); pg.tags=pg.tags.filter(t=>t.id!==id); if(st.tagSel===id) st.tagSel=null; apresModif() }
+function bougerTag(dx,dy){ const t=tagSel(); if(!t) return; if(!transfo) avantModif(); t.x+=dx; t.y+=dy; borner(t); transfo?drawTags():apresModif() }
 function drawCalques(){  // comme dans Photoshop : du plus haut au plus bas, le calque sur lequel on travaille est en couleur
   const c=$('#calques'); c.hidden=!st.doc; if(!st.doc) return;
   const pg=page(st.doc.path), sel=tagSel(), peint=st.tool!=='move', cible=(pg.calques||[]).some(q=>q.cible);
@@ -760,10 +833,11 @@ $('#calquesListe').onclick=e=>{
   if(haut+t.h*st.zoom<vu||haut>vu+stage.clientHeight-48) stage.scrollTo({top:haut-80,behavior:'smooth'});
 };
 async function ecrireTags(path, dest=''){  // ecrit les tags dans le PSD du serveur, s'ils ont change
+  if(transfo&&transfo.path===path) finTransfo();
   const pg=st.pages[path]; if(!pg||!pg.tagsModif) return null;
-  const envoi=pg.tags, etat=JSON.stringify(envoi.map(t=>[t.id,t.x,t.y,t.w,t.h]));
-  const r=await api('/api/tags',{path, dest, tags:envoi.map(t=>({nom:t.nom,png:t.src,x:t.x,y:t.y,w:t.w,h:t.h}))});
-  if(JSON.stringify(pg.tags.map(t=>[t.id,t.x,t.y,t.w,t.h]))===etat) pg.tagsModif=false;   // rien n'a bouge pendant l'envoi
+  const envoi=pg.tags, etat=JSON.stringify(envoi.map(cadre));
+  const r=await api('/api/tags',{path, dest, tags:envoi.map(t=>({nom:t.nom,png:t.src,x:t.x,y:t.y,w:t.w,h:t.h,angle:t.r}))});
+  if(JSON.stringify(pg.tags.map(cadre))===etat) pg.tagsModif=false;   // rien n'a bouge pendant l'envoi
   drawCalques(); return r;
 }
 $('#tagsSave').onclick=async()=>{
@@ -1205,7 +1279,9 @@ $('#perfClose').onclick=()=>$('#perf').classList.remove('on');
 document.addEventListener('keyup',e=>{ if(e.key==='Alt') e.preventDefault() });  // Alt relache n'ouvre pas le menu du navigateur
 document.addEventListener('keydown',e=>{
   if(e.key==='Alt'){ e.preventDefault(); return }
-  if(e.target.matches('input,textarea')) return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='t'){ e.preventDefault(); debutTransfo(); return }
+  if(e.target.matches('input:not([type=checkbox]),textarea')) return;
+  if(transfo&&(e.key==='Enter'||e.key==='Escape')){ e.preventDefault(); finTransfo(e.key==='Enter'); return }
   if(e.key==='b'||e.key==='B') setTool('brush');
   else if(e.key==='e'||e.key==='E') setTool('erase');
   else if((e.key==='v'||e.key==='V')&&!e.ctrlKey&&!e.metaKey) setTool('move');

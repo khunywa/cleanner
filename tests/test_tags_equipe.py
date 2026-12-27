@@ -89,3 +89,48 @@ def test_mes_tags(tmp_path, monkeypatch):
     assert c.get("/api/mes_tags/Ma team.png").content == png
     assert c.get("/api/mes_tags/..%2f..%2fapp.py").status_code == 404
     assert c.put("/api/mes_tags", params={"nom": "a.png"}, content=b"pas une image").status_code == 400
+
+
+def test_api_tag_tourne(page):
+    from fastapi.testclient import TestClient
+    import app
+    c = TestClient(app.app); im = Image.new("RGBA", (60, 30), (255, 0, 0, 255)); im.paste((0, 0, 255, 255), (0, 0, 30, 30))
+    t = {"nom": "x", "png": _url(im), "x": 100, "y": 100, "w": 60, "h": 30}
+    lire = lambda **k: (c.post("/api/tags", json={"path": page, "tags": [t | k]}), M.calques(page)[1][0])[1]
+    _, a, x, y = lire(angle=90)                                                     # sens horaire : la gauche passe en haut
+    assert a.size == (30, 60) and (x, y) == (115, 85)
+    assert a.getpixel((15, 10)) == (0, 0, 255, 255) and a.getpixel((15, 50)) == (255, 0, 0, 255)
+    _, a, x, y = lire(angle=30); b = np.array(a)
+    assert abs(x + a.width / 2 - 130) <= 1 and abs(y + a.height / 2 - 115) <= 1      # le centre ne bouge pas
+    bord = b[(b[..., 3] > 20) & (b[..., 3] < 235)]
+    assert len(bord) and (bord[:, 0].astype(int) + bord[:, 2] > 225).all()          # pas de lisere sombre
+
+
+def test_fenetre_sans_onglets(monkeypatch):
+    import app
+    vus = []
+    monkeypatch.setattr(app.subprocess, "Popen", lambda a: vus.append(a)); monkeypatch.setattr(app.webbrowser, "open", vus.append)
+    monkeypatch.delenv("CLEAN_ONGLET", raising=False)
+    monkeypatch.setattr(app, "_navigateur", lambda: "C:/chrome.exe"); app.ouvrir_fenetre("http://x")
+    monkeypatch.setattr(app, "_navigateur", lambda: None); app.ouvrir_fenetre("http://x")
+    monkeypatch.setattr(app, "_navigateur", lambda: "C:/chrome.exe"); monkeypatch.setenv("CLEAN_ONGLET", "1"); app.ouvrir_fenetre("http://x")
+    assert vus == [["C:/chrome.exe", "--app=http://x"], "http://x", "http://x"]
+
+
+def test_navigateur_par_defaut(monkeypatch, tmp_path):
+    import sys, types, contextlib
+    import app
+    exes = {n: str(tmp_path / n) for n in ("chrome.exe", "msedge.exe")}
+    for p in exes.values(): open(p, "w").close()
+    etat = {"defaut": "MSEdgeHTM"}
+    @contextlib.contextmanager
+    def ouvrir(racine, cle): yield cle
+    def lire(cle, nom):
+        if cle.endswith("UserChoice"): return etat["defaut"], 1
+        exe = cle.rsplit("\\", 1)[1]
+        if exe not in exes: raise OSError
+        return exes[exe], 1
+    monkeypatch.setitem(sys.modules, "winreg", types.SimpleNamespace(OpenKey=ouvrir, QueryValueEx=lire, HKEY_CURRENT_USER=1, HKEY_LOCAL_MACHINE=2))
+    assert app._navigateur() == exes["msedge.exe"]
+    etat["defaut"] = "FirefoxURL-308"; assert app._navigateur() == exes["chrome.exe"]
+    exes.clear(); assert app._navigateur() is None

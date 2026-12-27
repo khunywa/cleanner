@@ -1,8 +1,8 @@
 """App web locale de nettoyage de texte. Lancer avec lancer_app.bat puis ouvrir http://127.0.0.1:7860"""
-import base64, io, json, os, re, shutil, threading, time, uuid, webbrowser
+import base64, io, json, os, re, shutil, subprocess, threading, time, uuid, webbrowser
 import numpy as np
 import cv2
-from PIL import Image
+from PIL import Image, ImageOps
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
@@ -248,6 +248,7 @@ class TagEquipe(BaseModel):
     y: int
     w: int                 # taille voulue sur la page
     h: int
+    angle: float = 0       # degres, sens des aiguilles d'une montre, autour du centre
 
 
 class TagsReq(BaseModel):
@@ -266,7 +267,12 @@ def ecrire_tags(r: TagsReq):
     for t in r.tags:
         if not (1 <= t.w <= 4 * W and 1 <= t.h <= 4 * max(W, H)):
             raise HTTPException(400, f"Taille du tag « {t.nom} » impossible")
-        if t.x >= W or t.y >= H or t.x + t.w <= 0 or t.y + t.h <= 0:
+        a = np.radians(t.angle)
+        if not np.isfinite(a):
+            raise HTTPException(400, f"Angle du tag « {t.nom} » impossible")
+        cx, cy, c, s = t.x + t.w / 2, t.y + t.h / 2, abs(np.cos(a)), abs(np.sin(a))
+        dx, dy = (t.w * c + t.h * s) / 2, (t.w * s + t.h * c) / 2       # demi-taille une fois tourne
+        if cx - dx >= W or cy - dy >= H or cx + dx <= 0 or cy + dy <= 0:
             continue                                   # entierement hors de la page
         try:
             im = Image.open(io.BytesIO(base64.b64decode(t.png.split(",", 1)[1]))).convert("RGBA")
@@ -274,7 +280,13 @@ def ecrire_tags(r: TagsReq):
             raise HTTPException(400, f"Image du tag « {t.nom} » illisible")
         if im.size != (t.w, t.h):
             im = im.resize((t.w, t.h), Image.LANCZOS)
-        tags.append((re.sub(r"[\x00-\x1f]", " ", t.nom).strip()[:60] or "tag", im, t.x, t.y))
+        x, y = t.x, t.y
+        if t.angle % 360:                                  # RGBa : pas de lisere sombre au bord
+            if t.angle % 90:                               # marge vide : bords lisses, pas en escalier
+                im = ImageOps.expand(im, 2, (0, 0, 0, 0))
+            im = im.convert("RGBa").rotate(-t.angle, Image.BICUBIC, expand=True).convert("RGBA")
+            x, y = round(cx - im.width / 2), round(cy - im.height / 2)
+        tags.append((re.sub(r"[\x00-\x1f]", " ", t.nom).strip()[:60] or "tag", im, x, y))
     dest = _dossier_sortie(r.dest)
     with FILE_LOCK:
         _a_recuperer(r.path, True)
@@ -1058,10 +1070,46 @@ def purge_work():
             _oublier(os.path.join(d, psd[0] if psd else "vide.psd"))
 
 
+def _navigateur():
+    """Chrome, Edge ou Brave installe sous Windows (celui par defaut d'abord), sinon None."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    def lire(racine, cle, nom=None):
+        try:
+            with winreg.OpenKey(racine, cle) as k:
+                return winreg.QueryValueEx(k, nom)[0]
+        except OSError:
+            return ""
+    defaut = lire(winreg.HKEY_CURRENT_USER,
+                  r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice", "ProgId").lower()
+    choix = [("chrome", "chrome.exe"), ("msedge", "msedge.exe"), ("brave", "brave.exe")]
+    for _, exe in sorted(choix, key=lambda c: not defaut.startswith(c[0])):
+        for racine in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            p = lire(racine, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + exe).strip('"')
+            if p and os.path.isfile(p):
+                return p
+    return None
+
+
+def ouvrir_fenetre(url):
+    """Ouvre l'app dans sa propre fenetre, sans onglets : la, le navigateur laisse Ctrl+T a l'app.
+    CLEAN_ONGLET=1 : un onglet normal, comme avant."""
+    exe = None if os.environ.get("CLEAN_ONGLET") else _navigateur()
+    if exe:
+        try:
+            subprocess.Popen([exe, "--app=" + url])
+            return
+        except OSError:
+            pass
+    webbrowser.open(url)
+
+
 if __name__ == "__main__":
     purge_work()
     file_attente()   # reprend les chapitres en attente, recharge les pages preparees
     threading.Thread(target=M.prechauffer_detection, daemon=True).start()
     if not os.environ.get("CLEAN_NO_BROWSER"):
-        threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:7860")).start()
+        threading.Timer(1.5, lambda: ouvrir_fenetre("http://127.0.0.1:7860")).start()
     uvicorn.run(app, host="127.0.0.1", port=7860, log_level="warning")

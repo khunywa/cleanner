@@ -147,7 +147,7 @@ def test_place_du_tag_du_site(tmp_path, monkeypatch):
     c = TestClient(app.app); app.PLACES.clear(); lire = lambda: c.post("/api/places_tags", json={"path": p}).json()
     avant = lire()
     assert len(avant) == 1
-    a = avant[0]; assert abs(a["x"] + a["w"] / 2 - 305) <= 2 and abs(a["y"] + a["h"] / 2 - 627.5) <= 2
+    a = avant[0]; assert abs(a["x"] + a["w"] / 2 - 303) <= 3 and abs(a["y"] + a["h"] / 2 - 627.5) <= 2
     M.apply_patches(p, [(100, 560, np.full((420, 420, 3), 230, np.float32)[:340], np.ones((340, 420), np.float32))])
     assert M.detect_tags(M.load(p)[0])[1] == 0                                      # bien nettoye
     M.ecrire_tags(p, [("w", _tag(), 160, 610)])

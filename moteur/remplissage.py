@@ -7,6 +7,7 @@ from scipy import ndimage
 import profil
 from profil import etape
 from . import modeles
+from .tags import detect_tags
 from .detection import _effects
 
 
@@ -498,14 +499,42 @@ def _fondu_bords(alpha, cm, base, x0, y0, side, marge=64):
     return alpha * f
 
 
+TAG_CACHE = 9   # elargissement (px, diametre) du masque montre a l'IA autour d'un tag reconnu
+
+
+def _tags_exacts(crop, cm):
+    """Partie du masque posee sur un tag de site reconnu (sa silhouette exacte), ou None."""
+    ys, xs = np.nonzero(cm)
+    if not len(ys) or xs.max() - xs.min() < 100:      # trop etroit pour un tag : pas la peine de chercher
+        return None
+    m, n = detect_tags(crop)
+    if not n:
+        return None
+    lab, k = ndimage.label(m); out = np.zeros_like(cm)
+    for i in range(1, k + 1):
+        t = lab == i
+        if (cm[t] > 0).mean() > 0.9:                  # un tag que le masque veut vraiment effacer
+            out[t & (cm > 0)] = 255
+    return out if out.any() else None
+
+
 def prepare_zone(base, zone, zi=None):
     """Partie processeur (LaMa) : pre-remplit la zone. Peut tourner pendant que le GPU travaille
     sur la zone precedente."""
     x0, y0, side, cm = zone
     with etape("crops", zone=zi):
         crop = base[y0:y0 + side, x0:x0 + side].copy()  # copie : ne garde pas toute la page en memoire
+        # le masque est elargi pour prendre la lueur des lettres ; un tag reconnu a un bord net et une forme
+        # connue : l'elargir ne ferait qu'effacer du decor
+        tag = _tags_exacts(crop, cm)
+        if tag is not None:
+            cm = np.where(cv2.dilate(tag, np.ones((11, 11), np.uint8)) > 0, 0, cm).astype(np.uint8)
         cm = cv2.dilate(cm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
         alpha = cv2.GaussianBlur(cv2.dilate(cm, np.ones((7, 7), np.uint8)).astype(np.float32) / 255, (0, 0), 3)
+        if tag is not None:
+            # l'IA ne voit pas le bord du tag (sinon elle le prolonge), mais seule la forme du tag est recollee
+            cm = np.maximum(cm, cv2.dilate(tag, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAG_CACHE, TAG_CACHE))))
+            alpha = np.maximum(alpha, cv2.GaussianBlur(cv2.dilate(tag, np.ones((3, 3), np.uint8)).astype(np.float32) / 255, (0, 0), 1.5))
         alpha = _fondu_bords(alpha, cm, base, x0, y0, side)
     with _lama_lock:
         l = modeles.lama()

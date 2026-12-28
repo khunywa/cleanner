@@ -7,9 +7,62 @@ from . import modeles
 from .modeles import TAGS_DIR
 
 
-def detect_tags(base, seuil=0.6):
-    """Cherche les tags/filigranes de sites (images modeles dans models/tags/*.png) et renvoie
-    (masque uint8, nombre trouve). Ajoute un PNG dans ce dossier pour reconnaitre un autre tag."""
+RECH = 90            # largeur (px) a laquelle un tag est cherche : la page est reduite d'autant, donc c'est rapide
+AJUST = 180          # largeur a laquelle sa taille et sa place sont ensuite ajustees finement
+TAG_CANDIDAT = 0.42  # score de la recherche rapide a partir duquel on ajuste
+TAG_SEUIL = 0.55     # score final. Mesure : pages sans tag <= 0.51, tags en general 0.8
+_modeles = {}        # fichier -> (date, modele)
+
+
+def _modele(f):
+    """(image BGR, silhouette 0/255, cadre plein). La silhouette est la transparence du PNG : elle dit ou est le
+    tag et ou est le decor (PNG sans transparence : tout le rectangle). Le cadre est le plus grand rectangle
+    entierement dans la silhouette : seul lui est compare a la page, le decor autour ne compte pas."""
+    p = os.path.join(TAGS_DIR, f); mt = os.path.getmtime(p)
+    if p in _modeles and _modeles[p][0] == mt:
+        return _modeles[p][1]
+    T = cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_UNCHANGED)
+    if T is None:
+        return None
+    if T.ndim == 2:
+        T = cv2.cvtColor(T, cv2.COLOR_GRAY2BGR)
+    a = T[..., 3] if T.shape[2] == 4 else np.full(T.shape[:2], 255, np.uint8)
+    a = np.where(a > 127, 255, 0).astype(np.uint8)
+    if not a.any():
+        return None
+    _modeles[p] = (mt, (T[..., :3].copy(), a, _cadre_plein(a > 0)))
+    return _modeles[p][1]
+
+
+def _cadre_plein(v):
+    """Plus grand rectangle (x0, y0, x1, y1) entierement True."""
+    haut = np.zeros(v.shape[1], int); best = (0, (0, 0, v.shape[1], v.shape[0]))
+    for y, ligne in enumerate(v):
+        haut = np.where(ligne, haut + 1, 0)
+        for h in np.unique(haut[haut > 0]):
+            f = np.flatnonzero(np.diff(np.r_[0, (haut >= h).astype(int), 0]))
+            for x0, x1 in zip(f[::2], f[1::2]):
+                if (x1 - x0) * h > best[0]:
+                    best = ((x1 - x0) * h, (int(x0), int(y + 1 - h), int(x1), int(y + 1)))
+    return best[1]
+
+
+def _reduit(img, k):
+    return cv2.resize(img, (max(1, round(img.shape[1] * k)), max(1, round(img.shape[0] * k))),
+                      interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
+
+
+def _bandeau(m, L):
+    """Cadre plein du modele quand le tag fait L px de large, et sa position dans le tag."""
+    t = _reduit(m[0], L / m[0].shape[1]); kx, ky = t.shape[1] / m[0].shape[1], t.shape[0] / m[0].shape[0]
+    x0, y0, x1, y1 = m[2]; x, y = int(np.ceil(x0 * kx)), int(np.ceil(y0 * ky))
+    return t[y:max(y + 1, int(y1 * ky)), x:max(x + 1, int(x1 * kx))], x, y
+
+
+def detect_tags(base, seuil=TAG_SEUIL):
+    """Cherche les tags/filigranes de sites (images modeles dans models/tags/*.png), a toutes les tailles, et
+    renvoie (masque uint8 a la forme du tag, nombre trouve). Ajoute un PNG dans ce dossier pour reconnaitre un
+    autre tag ; rends son decor transparent pour qu'il soit epargne."""
     with etape("tags"):
         return _detect_tags(base, seuil)
 
@@ -19,54 +72,71 @@ def _detect_tags(base, seuil):
     m = np.zeros((H, W), np.uint8); n = 0
     if not os.path.isdir(TAGS_DIR):
         return m, 0
+    mods = [x for x in (_modele(f) for f in sorted(os.listdir(TAGS_DIR)) if f.lower().endswith((".png", ".jpg"))) if x]
+    if not mods:
+        return m, 0
     img = cv2.cvtColor(base, cv2.COLOR_RGB2BGR)
-    # recherche grossiere a mi-resolution (4x moins de calcul) : elle ne sert qu'a trouver des zones
-    # candidates, avec un seuil volontairement bas. Le score y est ensuite recalcule EXACTEMENT a pleine
-    # resolution, et la selection finale reste l'algorithme d'origine avec le seuil d'origine.
-    small = cv2.resize(img, (W // 2, H // 2), interpolation=cv2.INTER_AREA)
-    for f in sorted(os.listdir(TAGS_DIR)):
-        T = cv2.imdecode(np.fromfile(os.path.join(TAGS_DIR, f), np.uint8), cv2.IMREAD_COLOR) \
-            if f.lower().endswith((".png", ".jpg")) else None
-        if T is None:
+    pris = []
+    for v, k, L, x, y in _candidats(img, mods):
+        if any(abs(x + L / 2 - a) < 0.6 * b and abs(y - c) < 0.15 * b for a, b, c in pris):
+            continue                                          # le meme tag, vu a une autre taille
+        v, k, L, x, y = _ajuster(img, mods, k, L, x, y)
+        if v < seuil or any(abs(x + L / 2 - a) < 0.6 * b and abs(y - c) < 0.15 * b for a, b, c in pris):
             continue
-        for s in (0.8, 0.9, 1.0, 1.1, 1.25):
-            tt = cv2.resize(T, None, fx=s, fy=s)
-            th, tw = tt.shape[:2]
-            if th > H or tw > W:
-                continue
-            r = _scores_tag(img, small, tt, seuil)
-            while True:
-                _, mv, _, (x, y) = cv2.minMaxLoc(r)
-                if mv < seuil:
-                    break
-                if not m[y + th // 2, x + tw // 2]:
-                    m[max(y - 4, 0):y + th + 4, max(x - 4, 0):x + tw + 4] = 255; n += 1
-                r[max(0, y - th):y + th, max(0, x - tw):x + tw] = -1
+        pris.append((x + L / 2, L, y)); n += 1
+        _poser_silhouette(m, mods[k][1], L, x, y)
     return m, n
 
 
-TAG_SEUIL_GROSSIER = 0.35   # bien plus bas que le seuil final (0.6) : ne sert qu'a ne rater aucun candidat
-TAG_MARGE = 8               # pixels (pleine resolution) autour de chaque candidat grossier
+def _candidats(img, mods):
+    """Recherche rapide : [(score, modele, largeur, x, y)], du meilleur au moins bon."""
+    H, W = img.shape[:2]; out = []
+    L = min(150, 0.75 * min(t[0].shape[1] for t in mods))
+    bandes = [_bandeau(t, RECH) for t in mods]
+    while L <= min(W, max(430, 0.6 * W)):
+        k = RECH / L; q = _reduit(img, k)
+        for i, (t, dx, dy) in enumerate(bandes):
+            if t.shape[0] > q.shape[0] or t.shape[1] > q.shape[1]:
+                continue
+            r = cv2.matchTemplate(q, t, cv2.TM_CCOEFF_NORMED)
+            while True:
+                _, v, _, (x, y) = cv2.minMaxLoc(r)
+                if v < TAG_CANDIDAT:
+                    break
+                out.append((v, i, L, (x - dx) / k, (y - dy) / k))
+                r[max(0, y - 8):y + 9, max(0, x - 45):x + 46] = -1
+        L *= 1.06
+    return sorted(out, reverse=True)[:60]
 
 
-def _scores_tag(img, small, tt, seuil):
-    """Carte des scores TM_CCOEFF_NORMED a pleine resolution, calculee exactement mais seulement autour des
-    candidats de la recherche a mi-resolution (ailleurs : -1, donc jamais retenu)."""
-    H, W = img.shape[:2]; th, tw = tt.shape[:2]
-    r = np.full((H - th + 1, W - tw + 1), -1.0, np.float32)
-    ts = cv2.resize(tt, (max(1, tw // 2), max(1, th // 2)), interpolation=cv2.INTER_AREA)
-    if ts.shape[0] > small.shape[0] or ts.shape[1] > small.shape[1] or min(ts.shape[:2]) < 4:
-        return cv2.matchTemplate(img, tt, cv2.TM_CCOEFF_NORMED)   # trop petit pour la mi-resolution
-    rc = cv2.matchTemplate(small, ts, cv2.TM_CCOEFF_NORMED)
-    cand = (rc >= min(TAG_SEUIL_GROSSIER, seuil)).astype(np.uint8)
-    if not cand.any():
-        return r
-    lab, _ = ndimage.label(cand)
-    for sl in ndimage.find_objects(lab):
-        y0 = max(sl[0].start * 2 - TAG_MARGE, 0); y1 = min(sl[0].stop * 2 + TAG_MARGE, r.shape[0])
-        x0 = max(sl[1].start * 2 - TAG_MARGE, 0); x1 = min(sl[1].stop * 2 + TAG_MARGE, r.shape[1])
-        r[y0:y1, x0:x1] = cv2.matchTemplate(img[y0:y1 + th - 1, x0:x1 + tw - 1], tt, cv2.TM_CCOEFF_NORMED)
-    return r
+def _ajuster(img, mods, k0, L0, x0, y0):
+    """Taille et position precises autour d'un candidat, en essayant tous les modeles."""
+    H, W = img.shape[:2]; h0 = L0 * max(t[0].shape[0] / t[0].shape[1] for t in mods); g = 0.12 * L0
+    X0, Y0, X1, Y1 = (int(v) for v in (max(0, x0 - g), max(0, y0 - g), min(W, x0 + L0 + g), min(H, y0 + h0 + g)))
+    reg = img[Y0:Y1, X0:X1]; best = (-1, k0, L0, x0, y0)
+    for f in np.arange(0.92, 1.085, 0.01):
+        L = L0 * f; z = min(1.0, AJUST / L); q = _reduit(reg, z)
+        zx, zy = q.shape[1] / reg.shape[1], q.shape[0] / reg.shape[0]
+        for i, mod in enumerate(mods):
+            t, dx, dy = _bandeau(mod, L * z)
+            if t.shape[0] > q.shape[0] or t.shape[1] > q.shape[1]:
+                continue
+            _, v, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(q, t, cv2.TM_CCOEFF_NORMED))
+            if v > best[0]:
+                best = (v, i, L, X0 + (x - dx) / zx, Y0 + (y - dy) / zy)
+    return best
+
+
+def _poser_silhouette(m, sil, L, x, y):
+    """Dessine la forme du tag dans le masque, avec juste de quoi couvrir son bord flou (2 a 3 px)."""
+    H, W = m.shape; k = L / sil.shape[1]; e = max(2, round(L / 130)); r = 2 * e + 1
+    a = cv2.resize(sil, (max(1, round(L)), max(1, round(sil.shape[0] * k))), interpolation=cv2.INTER_LINEAR)
+    a = cv2.dilate(cv2.copyMakeBorder(np.where(a > 60, 255, 0).astype(np.uint8), e, e, e, e, cv2.BORDER_CONSTANT),
+                   cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r, r)))
+    x, y = round(x) - e, round(y) - e
+    ax, ay, bx, by = max(x, 0), max(y, 0), min(x + a.shape[1], W), min(y + a.shape[0], H)
+    if ax < bx and ay < by:
+        m[ay:by, ax:bx] = np.maximum(m[ay:by, ax:bx], a[ay - y:by - y, ax - x:bx - x])
 
 
 TAG_SITE = re.compile(r"scan|toon|manga|\.\s*(com|org|net|io|gg|to|me|cc|co|xyz|lol|fr|site|app)\b", re.I)

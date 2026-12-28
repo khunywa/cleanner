@@ -622,7 +622,7 @@ def run_job(jid, path, mask, qualite, prompt, prompt_auto=False, systeme_ia=True
 
             # le processeur prepare (LaMa, description du decor) les zones suivantes pendant que le GPU genere
             # la zone en cours
-            auto = prompt_auto and not prompt.strip()
+            auto = prompt_auto and not prompt.strip() and not M.ias.fiche(ia).get("voit")
             from concurrent.futures import ThreadPoolExecutor
             cpu = ThreadPoolExecutor(1)
             preps = [cpu.submit(profil.lance(_preparer, p), base, z, zi, auto, j) for zi, z in enumerate(zs)]

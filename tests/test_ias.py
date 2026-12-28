@@ -142,6 +142,7 @@ def test_generation_avec_chaque_ia(ia, monkeypatch):
     """Le bon nombre d'etapes est annonce a la barre de progression, et l'IA demandee est celle qui calcule."""
     from PIL import Image
     monkeypatch.setattr(modeles, "pipe", lambda i="sdxl": i)
+    monkeypatch.setattr(modeles, "texte", lambda *a, **k: None)
     def faux(i, pp, cb, image, steps, strength, **k):
         assert i == pp == ia
         for n in range(int(steps * (1 if strength > .5 else strength))):
@@ -167,3 +168,33 @@ def test_masque_flux3():
         x = sch.step(torch.ones(1, 4, 2), 0, x)[0]; assert x[0, 0, 0] == 5 and x[0, 1, 0] == 4
         x = sch.step(torch.ones(1, 4, 2), 0, x)[0]; assert x[0, 0, 0] == 7 and x[0, 1, 0] == 5
     assert "step" not in vars(sch)
+
+
+def test_phrase_lue_une_seule_fois(monkeypatch, tmp_path):
+    """Le lecteur de 8 Go : jamais sur la carte en meme temps que le dessin, jamais recharge pour rien."""
+    import torch
+    vus, place = [], []
+    class Dessin:
+        def to(s, ou): place.append(ou)
+    class P: transformer = Dessin()
+    monkeypatch.setattr(modeles, "APPAREIL", "cpu"); monkeypatch.setattr(modeles, "MODELS_DIR", str(tmp_path)); monkeypatch.setattr(modeles, "_textes", {})
+    monkeypatch.setattr(modeles, "_pipe", None); monkeypatch.setattr(ias, "dossier", lambda ia: "d")
+    monkeypatch.setattr(ias, "lire", lambda ia, p, a: vus.append((p, list(place))) or torch.ones(2))
+    M.modeles.texte("klein", "defaut", garder=True); M.modeles.texte("klein", "defaut", garder=True)
+    assert vus == [("defaut", [])]
+    modeles._textes.clear(); assert modeles.texte("klein", "defaut", garder=True).sum() == 2 and len(vus) == 1   # relue du disque
+    monkeypatch.setattr(modeles, "_pipe", P()); monkeypatch.setattr(modeles, "_pipe_ia", "klein")
+    modeles.texte("klein", "ciel"); assert vus[1] == ("ciel", ["cpu"]) and place == ["cpu", "cpu"]    # sorti avant, remis apres
+    modeles.texte("klein", "ciel"); assert len(vus) == 2
+    def casse(*a): raise RuntimeError("panne")
+    monkeypatch.setattr(ias, "lire", casse); place.clear()
+    with pytest.raises(RuntimeError):
+        modeles.texte("klein", "autre")
+    assert len(place) == 2                                       # meme en cas de panne, le dessin revient sur la carte
+    f = next((tmp_path / "phrases").glob("*.pt")); f.write_bytes(b"abime"); modeles._textes.clear()
+    monkeypatch.setattr(ias, "lire", lambda *a: torch.zeros(2)); assert modeles.texte("klein", "defaut", garder=True).sum() == 0
+
+
+def test_taille_de_calcul():
+    assert generation._taille(300, "sdxl") == generation._taille(300, "rorem") == 1024      # SDXL inchange
+    assert [generation._taille(s, "klein") for s in (300, 689, 800, 1500)] == [768, 768, 832, 1024]

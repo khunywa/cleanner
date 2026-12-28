@@ -2,7 +2,7 @@
 
 Un seul exemplaire de chaque modele pour tout le programme : les autres modules passent par les fonctions
 d'ici (pipe(), lama(), ocr(), passe_detecteur()...)."""
-import gc, os, threading, time
+import gc, hashlib, os, threading, time
 import numpy as np, torch
 import profil
 from profil import etape
@@ -16,6 +16,7 @@ APPAREIL = "cuda"          # les IA de dessin tournent sur la carte graphique
 
 GPU_LOCK = threading.Lock()
 _pipe = _lama = _det = _ocr = None
+_textes = {}               # phrases deja lues par les IA recentes
 _pipe_ia = "sdxl"          # quelle IA de dessin est dans _pipe
 DETECT_GPU = os.environ.get("CLEAN_DETECT_GPU", "1") != "0"   # CLEAN_DETECT_GPU=0 : toujours sur le CPU
 _det_gpu = None   # None = pas encore charge ; False = indisponible (on reste sur le CPU)
@@ -150,6 +151,45 @@ def _vider():
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()     # rend vraiment la memoire de la carte aux autres logiciels
+
+
+def texte(ia, phrase, garder=False):
+    """Phrase lue par l'IA, prete pour le calcul. garder : rangee aussi sur le disque (phrase par defaut), pour ne
+    plus jamais charger le lecteur de 8 Go. Sous GPU_LOCK."""
+    from . import ias
+    cle = hashlib.sha256(f"{ias.dossier(ia)}|{phrase}".encode()).hexdigest()[:24]
+    if cle not in _textes:
+        f = os.path.join(MODELS_DIR, "phrases", cle + ".pt")
+        t = None
+        if garder:
+            try:
+                t = torch.load(f, map_location="cpu", weights_only=True)
+            except Exception:                 # absent ou abime : on relit
+                pass
+        if t is None:
+            dessin = getattr(_pipe, "transformer", None) if ia_chargee() == ia else None
+            if dessin is not None:            # laisse la place au lecteur sur la carte
+                dessin.to("cpu")
+            elif _pipe is not None:
+                oublier_ia(_pipe_ia)
+            _vider()
+            try:
+                t = ias.lire(ia, phrase, APPAREIL)
+            finally:
+                _vider()
+                if dessin is not None:
+                    dessin.to(APPAREIL)
+            if garder:
+                try:
+                    os.makedirs(os.path.dirname(f), exist_ok=True)
+                    torch.save(t, f + ".tmp"); os.replace(f + ".tmp", f)
+                except OSError:
+                    pass
+        while len(_textes) >= 32:
+            _textes.pop(next(iter(_textes)))
+        _textes[cle] = t
+    t = _textes[cle]
+    return [x.to(APPAREIL) for x in t] if isinstance(t, list) else t.to(APPAREIL)
 
 
 def oublier_ia(ia):

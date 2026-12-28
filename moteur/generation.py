@@ -84,13 +84,9 @@ def _appel(ia, pp, cb, prompt, image, masque, steps, guidance, strength, seed, c
             m = masque.resize((masque.width // 16, masque.height // 16), Image.BOX)
             cache["masque"] = torch.from_numpy((np.array(m) > 0).astype(np.float32)).reshape(1, -1, 1)
         with _masque_flux(pp.scheduler, cache["propres"], cache["masque"], cb):
-            return pp(prompt=_phrase(prompt), image=image, height=image.height, width=image.width,
+            return pp(prompt_embeds=modeles.texte(ia, _phrase(prompt), garder=not prompt), image=image, height=image.height, width=image.width,
                       num_inference_steps=steps, generator=g, output="images")[0]
-    if "texte" not in cache:       # la phrase est lue une seule fois par zone (le lecteur pese 8 Go)
-        with torch.no_grad():
-            cache["texte"] = pp.encode_prompt(prompt=_phrase(prompt), device=pp._execution_device,
-                                              **(dict(do_classifier_free_guidance=False) if fam == "zimage" else {}))[0]
-    return pp(prompt_embeds=cache["texte"], image=image, mask_image=masque, strength=1.0, num_inference_steps=steps,
+    return pp(prompt_embeds=modeles.texte(ia, _phrase(prompt), garder=not prompt), image=image, mask_image=masque, strength=1.0, num_inference_steps=steps,
               guidance_scale=0.0 if fam == "zimage" else 1.0, generator=g, callback_on_step_end=cb).images[0]
 
 
@@ -130,10 +126,13 @@ def generate_zone(base, zone, seeds, qualite, prompt, on_step=None, prep=None, z
     side = zone[2]
     q = QUALITES[qualite]
     crop, cm, alpha, pre = prep or prepare_zone(base, zone, zi)
+    t = _taille(side, ia)
     with etape("crops", zone=zi):
-        bi = Image.fromarray(pre).resize((1024, 1024), Image.LANCZOS)
-        mi = Image.fromarray(cm).resize((1024, 1024))
+        bi = Image.fromarray(pre).resize((t, t), Image.LANCZOS)
+        mi = Image.fromarray(cm).resize((t, t))
     prompt, steps, cache = prompt.strip(), _pas(qualite, ia), {}
+    if ias.fiche(ia)["famille"] != "sdxl" and modeles.ia_chargee() != ia:
+        modeles.texte(ia, _phrase(prompt), garder=not prompt)      # le lecteur d'abord, tant que la carte est vide
     modeles.pipe(ia)
     profil.compte("zones_sdxl")
     res = {}
@@ -151,6 +150,12 @@ def generate_zone(base, zone, seeds, qualite, prompt, on_step=None, prep=None, z
         profil.courant().memoire()
     modeles.activite()
     return crop, alpha, res
+
+
+def _taille(side, ia):
+    """Cote du calcul. SDXL veut 1024 ; les IA recentes dessinent a la taille de la zone (768 a 1024) : agrandir
+    une petite zone double le temps sans rien ajouter."""
+    return 1024 if ias.fiche(ia)["famille"] == "sdxl" else min(1024, max(768, (side + 63) // 64 * 64))
 
 
 def _pas(qualite, ia):

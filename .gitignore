@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 fichiers/
 models/*.onnx
+models/phrases/
 bench/data/
 bench/runs/
 perf/

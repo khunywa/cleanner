@@ -8,6 +8,7 @@ import json, os, re, shutil, subprocess, sys, threading, time
 SDXL = "sdxl"
 _SD = ("tokenizer/*", "tokenizer_2/*", "scheduler/*", "*.json", "*/config.json")
 
+# "voit" : l'IA regarde l'image entiere ; decrire le decor en mots ne lui sert pas
 CATALOGUE = {
     SDXL: dict(
         nom="SDXL Inpainting", repo="diffusers/stable-diffusion-xl-1.0-inpainting-0.1", famille="sdxl",
@@ -21,7 +22,7 @@ CATALOGUE = {
         variante=None, go=7, compte=False),
     "klein": dict(
         nom="FLUX.2 klein 4B", repo="black-forest-labs/FLUX.2-klein-4B", famille="klein",
-        resume="Plus récente (2026), peu d'étapes de calcul.",
+        resume="Plus récente (2026), peu d'étapes de calcul.", voit=True,
         fichiers=("model_index.json", "*/*"), poids=("transformer", "text_encoder", "vae"),
         variante=None, go=16, compte=False, classe="Flux2KleinInpaintPipeline"),
     "zimage": dict(
@@ -32,7 +33,7 @@ CATALOGUE = {
         variante=None, go=33, compte=False, essai=True, classe="ZImageInpaintPipeline"),
     "flux3": dict(
         nom="FLUX 3 Image Klein", repo="black-forest-labs/flux-3-image-klein", famille="flux3",
-        resume="La plus récente (octobre 2026).",
+        resume="La plus récente (octobre 2026).", voit=True,
         fichiers=("modular_model_index.json", "config.json", "scheduler/*", "text_encoder/*", "tokenizer/*",
                   "transformer/*", "vae/*"),
         poids=("transformer", "text_encoder", "vae"),
@@ -230,6 +231,36 @@ def etat():
 
 
 # ---------- chargement ----------
+# Les IA recentes ont deux gros morceaux : celui qui dessine et celui qui lit la phrase (8 Go). Ensemble ils ne
+# tiennent pas dans 16 Go. Le lecteur est donc charge a part, le temps de lire la phrase, puis jete (lire) : celui
+# qui dessine reste sur la carte d'une version a l'autre, sans aller-retour avec la RAM.
+def _blocs_flux3(d):
+    """(lecteur de phrase, dessin) de FLUX 3. L'IA de 9 milliards de parametres qui reecrit la demande est
+    facultative : la phrase est deja complete."""
+    from diffusers import ModularPipeline
+    blocs = ModularPipeline.from_pretrained(d).blocks
+    blocs.sub_blocks.pop("prompt_upsampler", None)
+    return blocs.sub_blocks.pop("text_encoder"), blocs
+
+
+def lire(ia, phrase, appareil="cuda", **options):
+    """Ce que l'IA comprend de la phrase (sur le CPU). Le lecteur est charge puis aussitot jete."""
+    import torch
+    f, d = fiche(ia), dossier(ia)
+    with torch.no_grad():
+        if f["famille"] == "flux3":
+            p = _blocs_flux3(d)[0].init_pipeline(d)
+            p.load_components(dtype=torch.bfloat16)
+            t = p.to(appareil)(prompt=phrase, output="prompt_embeds", **options)
+        else:
+            import diffusers
+            p = getattr(diffusers, f["classe"]).from_pretrained(d, transformer=None, vae=None,
+                                                                torch_dtype=torch.bfloat16).to(appareil)
+            t = p.encode_prompt(prompt=phrase, device=appareil,
+                                **(dict(do_classifier_free_guidance=False) if f["famille"] == "zimage" else {}))[0]
+    return [x.cpu() for x in t] if isinstance(t, (list, tuple)) else t.cpu()
+
+
 def charger(ia, appareil="cuda"):
     """Charge l'IA depuis le disque (SDXL se telecharge ici s'il manque, comme avant)."""
     import torch
@@ -247,25 +278,13 @@ def charger(ia, appareil="cuda"):
             p.scheduler.config, use_karras_sigmas=True, algorithm_type="dpmsolver++")
         p.vae.config.force_upcast = False
     elif f["famille"] == "flux3":
-        from diffusers import ModularPipeline
-        from diffusers.modular_pipelines import ComponentsManager
-        blocs = ModularPipeline.from_pretrained(d).blocks
-        # l'IA de 9 milliards de parametres qui reecrit la demande est facultative : on ecrit la description nous-memes
-        blocs.sub_blocks.pop("prompt_upsampler", None)
-        cm = ComponentsManager()
-        p = blocs.init_pipeline(d, components_manager=cm)
+        p = _blocs_flux3(d)[1].init_pipeline(d)
         p.load_components(dtype={"vae": torch.float32, "default": torch.bfloat16})
-        if appareil == "cuda":
-            cm.enable_auto_cpu_offload(device="cuda")
+        p.to(appareil)
     else:
         import diffusers
-        p = getattr(diffusers, f["classe"]).from_pretrained(d, torch_dtype=torch.bfloat16)
-        if appareil == "cuda":
-            # le modele de dessin et celui qui lit le texte ne tiennent pas ensemble dans 16 Go : chacun son tour
-            if torch.cuda.get_device_properties(0).total_memory > 23 * 2**30:
-                p.to("cuda")
-            else:
-                p.enable_model_cpu_offload()
+        p = getattr(diffusers, f["classe"]).from_pretrained(d, text_encoder=None, tokenizer=None,
+                                                            torch_dtype=torch.bfloat16).to(appareil)
     if hasattr(p, "set_progress_bar_config"):
         p.set_progress_bar_config(disable=True)
     return p

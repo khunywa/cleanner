@@ -72,7 +72,7 @@ Dans « 3 · Qualité », le bouton **Changer d'IA** ouvre la liste des IA. « T
 | Z-Image Turbo | ≈ 33 Go | pas encore essayée |
 | FLUX 3 Image Klein | ≈ 20 Go | pas encore essayée ; compte Hugging Face gratuit et licence à accepter |
 
-Les IA sont rangées dans le cache Hugging Face (`~/.cache/huggingface`), et la clé du compte au même endroit : elle n'est jamais écrite dans le projet. FLUX et Z-Image demandent `diffusers` 0.43 ou plus : relance `installer.bat` après une mise à jour. Avec moins de 24 Go de mémoire vidéo, leurs différentes parties passent sur la carte l'une après l'autre, ce qui occupe jusqu'à 20 Go de RAM.
+Les IA sont rangées dans le cache Hugging Face (`~/.cache/huggingface`), et la clé du compte au même endroit : elle n'est jamais écrite dans le projet. FLUX et Z-Image demandent `diffusers` 0.43 ou plus : relance `installer.bat` après une mise à jour. La partie qui lit la phrase (8 Go) n'est chargée que le temps de la lire, puis seule la partie qui dessine reste sur la carte (≈ 8 Go pour FLUX.2, 11 Go pour FLUX 3, 12 Go pour Z-Image) : 16 Go de mémoire vidéo doivent suffire. Sans décor écrit à la main, la phrase est toujours la même et n'est lue qu'une fois (`models/phrases/`). Les Go du tableau sont de la place sur le disque.
 
 <details><summary>Installation à la main</summary>
 

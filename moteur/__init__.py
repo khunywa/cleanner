@@ -24,7 +24,7 @@ from scipy import ndimage               # noqa: E402,F401
 
 from . import modeles, detection, tags, remplissage, generation, legende, psd   # noqa: E402,F401
 from .modeles import (GPU_LOCK, DETECTOR, TAGS_DIR, MODELS_DIR, _Affine,          # noqa: E402,F401
-                      prechauffer_detection, pipe, lama)
+                      prechauffer_detection, pipe, lama, sdxl_charge, surveiller_repos)
 from .detection import (detect_text, grow_effects, keep_line, langue, is_latin,  # noqa: E402,F401
                         IGNORE_FILE, read_ignore, ignore_list, _norm)
 from .lettres import affiner                                                       # noqa: E402,F401

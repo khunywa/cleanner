@@ -45,6 +45,17 @@ def _charger():
     return _session, _tags
 
 
+def charge():
+    return _session is not None
+
+
+def decharger():
+    """Rend la memoire du tagger (~1,2 Go) ; il se recharge a la demande."""
+    global _session, _tags
+    with _lock:
+        _session = _tags = None
+
+
 def fenetre(pre, cm, marge=0.6, mini=256):
     """Partie de la zone autour du texte efface : sa boite, agrandie de `marge` de chaque cote (au moins
     `mini` px de cote). Le reste du carre (souvent un personnage voisin) n'est pas decrit."""

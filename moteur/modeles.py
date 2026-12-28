@@ -2,7 +2,7 @@
 
 Un seul exemplaire de chaque modele pour tout le programme : les autres modules passent par les fonctions
 d'ici (pipe(), lama(), ocr(), passe_detecteur()...)."""
-import os, threading
+import gc, os, threading, time
 import numpy as np, torch
 import profil
 from profil import etape
@@ -123,8 +123,64 @@ def ocr():
     return _ocr
 
 
+def _minutes_repos():
+    try:
+        return max(0.0, float(os.environ.get("CLEAN_LIBERER_MIN", "5").replace(",", ".")))
+    except ValueError:
+        return 5.0
+
+
+REPOS = _minutes_repos() * 60   # secondes sans generation avant de rendre la memoire de SDXL (0 = jamais)
+_dernier_usage = time.monotonic()
+
+
+def activite():
+    """Note que SDXL vient de servir : le compte a rebours du dechargement repart de zero."""
+    global _dernier_usage
+    _dernier_usage = time.monotonic()
+
+
+def sdxl_charge():
+    return _pipe is not None
+
+
+def liberer_si_repos():
+    """Decharge SDXL et le tagger du decor s'ils n'ont pas servi depuis REPOS secondes. Ils se rechargent
+    seuls, a l'identique, a la generation suivante. Jamais pendant une generation (GPU_LOCK). Renvoie vrai si
+    quelque chose a ete decharge."""
+    global _pipe
+    from . import legende
+    if not REPOS or time.monotonic() - _dernier_usage < REPOS or (_pipe is None and not legende.charge()):
+        return False
+    if not GPU_LOCK.acquire(blocking=False):
+        return False
+    try:
+        if time.monotonic() - _dernier_usage < REPOS:   # une generation vient de finir entre-temps
+            return False
+        _pipe = None
+        legende.decharger()
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()     # rend vraiment la memoire de la carte aux autres logiciels
+    finally:
+        GPU_LOCK.release()
+    print("Mémoire libérée : l'IA se rechargera à la prochaine génération.")
+    return True
+
+
+def surveiller_repos(pas=15):
+    """Boucle a lancer dans un fil par l'app."""
+    while True:
+        time.sleep(pas)
+        try:
+            liberer_si_repos()
+        except Exception as e:
+            print("Libération de la mémoire impossible :", e)
+
+
 def pipe():
     global _pipe
+    activite()
     if _pipe is None:
         with etape("chargement_modeles", sync=True):
             from diffusers import StableDiffusionXLInpaintPipeline, DPMSolverMultistepScheduler

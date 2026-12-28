@@ -879,7 +879,7 @@ def _regenerer(jid, type_, index):
                 if type_ == "zone":
                     start = max(_graines(j, index), default=0) + 1
                     seeds = list(range(start, start + 6))
-                r["message"] = f"Zone {len(result)+1}/{len(zs)}"
+                r["message"] = f"Zone {len(result)+1}/{len(zs)}" if M.sdxl_charge() else "Chargement de l'IA…"
                 crop, alpha, versions = M.generate_zone(base, z, seeds, "max", prompt,
                     on_step=lambda: r.update(done=r["done"] + 1))
                 result.append((z, crop, alpha, versions))
@@ -1169,6 +1169,7 @@ if __name__ == "__main__":
     purge_work()
     file_attente()   # reprend les chapitres en attente, recharge les pages preparees
     threading.Thread(target=M.prechauffer_detection, daemon=True).start()
+    threading.Thread(target=M.surveiller_repos, daemon=True).start()   # rend la memoire de SDXL apres 5 min sans generation
     if not os.environ.get("CLEAN_NO_BROWSER"):
         threading.Timer(1.5, lambda: ouvrir_fenetre("http://127.0.0.1:7860")).start()
     uvicorn.run(app, host="127.0.0.1", port=7860, log_level="warning")

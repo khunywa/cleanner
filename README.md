@@ -141,6 +141,7 @@ Ces réglages se font par variables d'environnement, à définir avant de lancer
 | Variable | Effet |
 |---|---|
 | `CLEAN_DETECT_GPU=0` | fait toujours la détection sur le CPU (par défaut, le GPU est utilisé quand il est libre) |
+| `CLEAN_LIBERER_MIN=N` | minutes sans génération avant de rendre la mémoire de SDXL et du tagger du décor (5 par défaut ; 0 = jamais). Ils se rechargent seuls à la génération suivante, qui démarre donc un peu plus lentement |
 | `CLEAN_CACHE_PAGES=N` | nombre de pages gardées en mémoire (par défaut entre 3 et 12, selon la RAM) |
 | `CLEAN_NO_BROWSER=1` | n'ouvre pas le navigateur au démarrage |
 | `CLEAN_NOTIF=0` | pas de notification Windows à la fin d'un chapitre de la file d'attente |

@@ -76,6 +76,7 @@ def generate_zone(base, zone, seeds, qualite, prompt, on_step=None, prep=None, z
             # uint8 : c'est deja le format de sortie de SDXL (sans perte) ; 4x moins de RAM que float32
             res[s] = np.array(out.resize((side, side), Image.LANCZOS))
         profil.courant().memoire()
+    modeles.activite()
     return crop, alpha, res
 
 

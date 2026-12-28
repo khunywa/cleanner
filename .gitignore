@@ -11,3 +11,5 @@ attente/
 .venv/
 # images de la team : elles restent sur le PC
 tags_equipe/
+resultats/
+resultats.zip

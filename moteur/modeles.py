@@ -252,5 +252,8 @@ def lama():
     if _lama is None:
         with etape("chargement_modeles"):
             from simple_lama_inpainting import SimpleLama
+            if not hasattr(torch.jit, "load"):       # PyTorch 2.16 l'a range ailleurs ; le modele LaMa en a besoin
+                from torch.jit._serialization import load
+                torch.jit.load = load
             _lama = SimpleLama(device=torch.device("cpu"))  # LaMa bloque sur ROCm, rapide sur CPU
     return _lama

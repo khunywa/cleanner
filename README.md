@@ -62,6 +62,8 @@ Au premier usage, SDXL Inpainting (`diffusers/stable-diffusion-xl-1.0-inpainting
 
 ### Choisir l'IA de dessin
 
+Sans PC sous la main, `colab/essai_ias.ipynb` compare SDXL, RORem et FLUX.2 sur tes pages avec la carte graphique gratuite de Google Colab : [ouvrir dans Colab](https://colab.research.google.com/github/khunywa/cleanner/blob/essai-colab/colab/essai_ias.ipynb).
+
 Dans « 3 · Qualité », le bouton **Changer d'IA** ouvre la liste des IA. « Télécharger » la met sur le PC (on peut annuler), « Utiliser » la choisit pour les prochaines générations, la file d'attente et « + 6 versions ». On peut donc générer une zone avec une IA, en choisir une autre, puis cliquer sur « + 6 versions » : les versions des deux IA s'affichent côte à côte.
 
 | IA | Téléchargement | Remarque |

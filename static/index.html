@@ -160,6 +160,20 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
 .mestags .grille button{flex-direction:column;padding:8px;gap:6px;font-size:12px;line-height:16px}
 .mestags .grille img{width:100%;height:84px;object-fit:contain;border-radius:4px;background:repeating-conic-gradient(#d4d4d6 0 25%,#f4f4f5 0 50%) 0 0/16px 16px}
 .mestags .hint{margin:0;padding:0 16px 12px}
+.iaact{display:flex;align-items:center;gap:8px;margin-top:12px;padding:8px 8px 8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.iaact div{flex:1;min-width:0}.iaact small{display:block;color:var(--muted);font-size:12px;line-height:16px}.iaact button{white-space:nowrap}
+.mestags.ias{left:auto;right:20px;z-index:12;width:min(560px,calc(100% - 40px))}
+.ialst{overflow:auto;padding:0 16px}
+.ia{padding:12px 0;border-bottom:1px solid var(--line)}
+.ia:last-child{border-bottom:0}
+.ia .t{display:flex;align-items:center;gap:8px}
+.ia .t b{font-weight:500}.ia .t span{flex:1;color:var(--muted);font-size:12px}
+.ia p{margin:2px 0 0;font-size:12px;line-height:18px;color:var(--text2)}
+.ia p.alerte{color:var(--warn)}
+.ia .t span.on{flex:none;color:var(--ok)}
+.ia a{color:var(--accent2)}
+.ia .progress{margin-top:8px}
+.iacle{display:flex;gap:8px;margin-top:8px}.iacle input{flex:1;min-width:0}
 .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:40px}
 .empty b{display:block;color:var(--text);font-size:16px;line-height:24px;margin-bottom:4px}
 .zcard{padding:16px;border-bottom:1px solid var(--line)}
@@ -297,9 +311,10 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
         <label><input type="radio" name="q" value="normal" checked><div><b>Normal</b><small>4 versions · ≈ 1 min par zone</small></div></label>
         <label><input type="radio" name="q" value="max"><div><b>Max</b><small>6 versions + finition · ≈ 2 min 40 par zone</small></div></label>
       </div>
-      <label class="row check" style="margin-top:8px" title="Envoie les fonds reconnus comme fenêtres système à SDXL. Tu peux aussi forcer SDXL sur chaque fond simple après génération."><input type="checkbox" id="oSysteme" checked><span>Utiliser SDXL pour les fenêtres système</span></label>
-      <label class="row check" style="margin-top:8px"><input type="checkbox" id="oTout"><span>Forcer SDXL sur tout le masque</span></label>
-      <div class="hint" id="sdInfo">Même les fonds simples auront des variantes si tu forces SDXL.</div>
+      <div class="iaact"><div><small>IA de dessin</small><b id="iaNom">SDXL Inpainting</b></div><button id="iaBtn">Changer d'IA</button></div>
+      <label class="row check" style="margin-top:8px" title="Envoie les fonds reconnus comme fenêtres système à l'IA. Tu peux aussi forcer l'IA sur chaque fond simple après génération."><input type="checkbox" id="oSysteme" checked><span>Utiliser l'IA pour les fenêtres système</span></label>
+      <label class="row check" style="margin-top:8px"><input type="checkbox" id="oTout"><span>Forcer l'IA sur tout le masque</span></label>
+      <div class="hint" id="sdInfo">Même les fonds simples auront des variantes si tu forces l'IA.</div>
       <div hidden id="oldServer" style="color:var(--warn)">Serveur à redémarrer. Ferme la console Clean Texte, relance lancer_app.bat puis recharge cette page.</div>
     </div>
 
@@ -337,6 +352,8 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
       </div>
       <div class="empty" id="empty"><div><b>Ouvre un PSD</b>Glisse des PSD dans la fenêtre, ou ouvre un dossier à gauche</div></div>
     </div>
+    <div class="mestags ias" id="iasPanel" role="dialog" aria-label="Choisir l'IA de dessin" hidden><header><b>IA de dessin</b><button id="iasClose" class="ic" title="Fermer" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button></header>
+      <div class="ialst" id="iaLst"></div><div class="hint" id="iaPied" style="padding-top:12px"></div></div>
     <div class="mestags" id="mesTags" hidden><header><b>Mes tags</b><button id="tagAdd"><svg class="i"><use href="#i-plus"/></svg>Ajouter</button><button id="tagsClose" class="ic" title="Fermer" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button></header>
       <div class="grille" id="tagsGrille"></div>
       <div class="hint">Clique un tag pour le poser sur la page. Pour une image à usage unique, glisse-la sur la page ou colle-la.</div></div>
@@ -351,7 +368,7 @@ main{position:relative;overflow:hidden;display:flex;flex-direction:column}
   </main>
 
   <section class="results" id="results">
-    <div class="sec"><h3>Choisis une version par zone · SDXL</h3>
+    <div class="sec"><h3>Choisis une version par zone</h3>
       <div class="hint">Clique une vignette pour la voir sur la page, double-clic pour l'agrandir. « Original » garde la zone telle quelle.</div></div>
     <div id="zcards"></div>
     <div class="applybar"><button class="primary" id="apply" disabled>Appliquer au PSD</button>
@@ -910,18 +927,68 @@ $('#tagPartoutNon').onclick=()=>{
 };
 addEventListener('beforeunload',e=>{ if(Object.values(st.pages).some(p=>p.tagsModif)) e.preventDefault() });
 
+// ---------- choix de l'IA ----------
+const IA={liste:[],timer:null};
+const go=o=>(o/1e9).toFixed(1).replace('.',',');
+const iaFiche=id=>IA.liste.find(i=>i.id===id);
+function iaChoisie(){ const id=store.get('ia')||'sdxl'; return !IA.liste.length||iaFiche(id)?id:'sdxl' }
+function iaDe(z,s){ const id=z.ias&&z.ias[z.seeds.indexOf(s)]; return id&&(id!=='sdxl'||z.ias.some(x=>x!=='sdxl'))?' · '+((iaFiche(id)||{}).nom||id).split(' ')[0]:'' }
+function iaAffiche(){ const f=iaFiche(iaChoisie()); if(f) $('#iaNom').textContent=f.nom }
+async function iaMaj(r){
+  r=r||await api('/api/ias'); IA.liste=r.ias; IA.r=r;
+  if(!iaFiche(iaChoisie()).installee) store.set('ia','sdxl');   // effacee du disque : retour a SDXL
+  iaAffiche(); if(!$('#iasPanel').hidden) iaDessine();
+  clearTimeout(IA.timer);
+  if(r.ias.some(i=>i.telechargement&&i.telechargement.etat==='en cours')) IA.timer=setTimeout(()=>iaMaj().catch(()=>{}),1500);
+}
+function iaDessine(){
+  const r=IA.r, occupe=r.ias.some(i=>i.telechargement&&i.telechargement.etat==='en cours');
+  const saisie=$('#iaCle')&&$('#iaCle').value, focus=document.activeElement&&document.activeElement.id==='iaCle', y=$('#iaLst').scrollTop;
+  $('#iaLst').innerHTML=r.ias.map(i=>{
+    const t=i.telechargement, dl=t&&t.etat==='en cours', cour=iaChoisie()===i.id;
+    let b='';
+    if(!i.compatible) b='';
+    else if(dl) b='<button data-a="annuler">Annuler</button>';
+    else if(cour) b='<span class="on">Utilisée</span>';
+    else if(i.installee||i.id==='sdxl') b='<button class="primary" data-a="choisir">Utiliser</button>';
+    else if(i.compte&&!r.connecte) b='';
+    else b=`<button data-a="telecharger" ${occupe?'disabled':''}>Télécharger</button>`;
+    const suppr=i.installee&&!cour&&!dl?'<button class="ic" data-a="supprimer" title="Effacer du disque" aria-label="Effacer du disque"><svg class="i"><use href="#i-trash"/></svg></button>':'';
+    return `<div class="ia" data-ia="${i.id}"><div class="t"><b>${escH(i.nom)}</b><span>${i.installee?'sur ton PC':'≈ '+i.go+' Go'}</span>${suppr}${b}</div>
+      <p>${escH(i.resume)}</p>${i.essai?'<p class="alerte">Pas encore essayée : le résultat peut décevoir.</p>':''}
+      ${!i.compatible?'<p class="alerte">Demande une mise à jour : ferme l’appli et relance installer.bat.</p>':''}
+      ${dl?`<div class="progress"><i style="width:${t.total?100*t.fait/t.total:0}%"></i></div><p>${escH(t.message)} ${t.total?go(t.fait)+' / '+go(t.total)+' Go':''}</p>`:''}
+      ${t&&t.etat==='erreur'?`<p class="alerte">${escH(t.message)}</p>`:''}
+      ${i.compte&&!i.installee?`<p>Compte gratuit nécessaire : <a href="${i.page}" target="_blank" rel="noopener">ouvre sa page</a> et accepte la licence${r.connecte?'.':', puis <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">crée une clé</a> de type « Read » et colle-la ici.'}</p>`:''}
+      ${i.compte&&!i.installee&&!r.connecte&&i.compatible?'<div class="iacle"><input id="iaCle" type="password" placeholder="hf_…" autocomplete="off" aria-label="Clé Hugging Face"><button data-a="cle">Enregistrer</button></div>':''}</div>` }).join('');
+  $('#iaPied').textContent=(r.libre?`${Math.round(r.libre/1e9)} Go libres sur le disque. `:'')+'Une seule IA est en mémoire à la fois. Les durées affichées dans Qualité sont celles de SDXL.';
+  if(saisie) $('#iaCle')&&($('#iaCle').value=saisie); if(focus&&$('#iaCle')) $('#iaCle').focus(); $('#iaLst').scrollTop=y;
+}
+$('#iaBtn').onclick=async()=>{ const p=$('#iasPanel'); p.hidden=!p.hidden; if(!p.hidden) try{ await iaMaj() }catch(e){ status(e.message,true) } };
+$('#iasClose').onclick=()=>$('#iasPanel').hidden=true;
+$('#iaLst').onclick=async e=>{
+  const b=e.target.closest('button[data-a]'); if(!b) return;
+  const id=b.closest('.ia').dataset.ia, a=b.dataset.a, f=iaFiche(id); b.disabled=true;
+  try{
+    if(a==='choisir'){ store.set('ia',id); iaAffiche(); iaDessine(); status(`${f.nom} sera utilisée à la prochaine génération.`); return }
+    if(a==='cle'){ await api('/api/ias/cle',{cle:$('#iaCle').value}); $('#iaCle').value=''; await iaMaj(); return }
+    if(a==='supprimer'&&!confirm(`Effacer ${f.nom} du disque ? Il faudra la retélécharger (≈ ${f.go} Go) pour la réutiliser.`)){ b.disabled=false; return }
+    await iaMaj(await api(`/api/ias/${id}/${a}`,{}));
+  }catch(x){ b.disabled=false; status(x.message,true) }
+};
+
 // ---------- generation ----------
 function syncQuality(){
   const white=$('input[name=q]:checked').value==='bulles';
   $('#oTout').disabled=white;
   $('#oSysteme').disabled=white||$('#oTout').checked;
-  $('#sdInfo').textContent=white?'Le mode Bulles blanches désactive SDXL.':'Forcer SDXL inclut aussi les bulles. Le calcul prendra plus de temps.';
+  $('#sdInfo').textContent=white?"Le mode Bulles blanches n'utilise pas l'IA.":"Forcer l'IA inclut aussi les bulles. Le calcul prendra plus de temps.";
 }
 $('#oTout').onchange=syncQuality;
 document.querySelectorAll('input[name=q]').forEach(r=>r.onchange=()=>{store.set('q',r.value);syncQuality()});
 async function startJob(path, maskData){
   const qualite=document.querySelector('input[name=q]:checked').value;
-  const r=await api('/api/generate',{path, mask:maskData, qualite, prompt:$('#prompt').value, prompt_auto:$('#oAuto').checked, systeme_ia:$('#oSysteme').checked, tout_sdxl:$('#oTout').checked});
+  const r=await api('/api/generate',{path, mask:maskData, qualite, prompt:$('#prompt').value, prompt_auto:$('#oAuto').checked, systeme_ia:$('#oSysteme').checked, tout_sdxl:$('#oTout').checked, ia:iaChoisie()});
   const pg=page(path); pg.job={id:r.job,state:'en cours',path,batch:!!st.batch}; pg.choices={};
   setBadge(path,'génération…','run');
   if(st.doc&&st.doc.path===path){ resetResults(); st.job=pg.job; st.choices=pg.choices; $('#gen').disabled=true; poll() }
@@ -975,7 +1042,7 @@ function addBulles(n, box, regions){
     if(st.choices[key]===undefined) st.choices[key]=st.choices.bulles;
     card.innerHTML=`<header><span class="ztag">S${i+1}</span><b>Fond simple ${i+1}</b><button>Voir sur la page</button></header>
       <div class="thumbs"></div><div class="zactions"><label><input type="checkbox" style="width:auto"> Garder ce nettoyage</label>
-      <button class="force">Générer avec SDXL · 6 versions</button></div>`;
+      <button class="force">Générer avec l'IA · 6 versions</button></div>`;
     card.querySelector('header button').onclick=()=>$('#stage').scrollTo({top:r.y*st.zoom-40,behavior:'smooth'});
     const cb=card.querySelector('input'); cb.checked=!!st.choices[key];
     cb.onchange=()=>{ st.choices[key]=cb.checked?1:0; refreshBulles(); updateApply() };
@@ -1015,14 +1082,14 @@ function addZone(z, zi){
   st.zones.push(z); $('#app').classList.add('has-results'); $('#cmp').disabled=false;
   const card=document.createElement('div'); card.className='zcard'; card.id='zc'+zi;
   const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
-  card.innerHTML=`<header><span class="ztag">${zi+1}</span><b>Zone ${zi+1}</b><button type="button" class="primary moreVersions" title="Relancer cette zone en qualité Max, sans perdre les anciennes versions">+ 6 versions</button><button type="button" class="locate">Voir sur la page</button></header>${z.decor?`<div class="zdecor" title="Décor reconnu automatiquement, ajouté au prompt de cette zone"><b>Décor :</b> ${esc(z.decor)}</div>`:''}<div class="thumbs"></div>`;
+  card.innerHTML=`<header><span class="ztag">${zi+1}</span><b>Zone ${zi+1}</b><button type="button" class="primary moreVersions" title="Relancer cette zone en qualité Max avec l'IA choisie en ce moment, sans perdre les anciennes versions">+ 6 versions</button><button type="button" class="locate">Voir sur la page</button></header>${z.decor?`<div class="zdecor" title="Décor reconnu automatiquement, ajouté au prompt de cette zone"><b>Décor :</b> ${esc(z.decor)}</div>`:''}<div class="thumbs"></div>`;
   card.querySelector('.locate').onclick=()=>scrollToZone(zi);
   card.querySelector('.moreVersions').onclick=()=>regenerer('zone',zi);
   const th=card.querySelector('.thumbs');
   [0,...z.seeds].forEach(s=>{
     const t=document.createElement('div'); t.className='thumb'; t.dataset.seed=s;
     const src=`/api/job/${st.job.id}/${zi}/${s}.jpg`;
-    t.innerHTML=`<img src="${src}" loading="lazy"><em>${s?'Version '+s:'Original'}</em>`;
+    t.innerHTML=`<img src="${src}" loading="lazy"><em>${s?'Version '+s+iaDe(z,s):'Original'}</em>`;
     t.onclick=()=>choose(zi,s); t.ondblclick=()=>{ const b=$('#big'); b.querySelector('img').src=src; b.style.display='flex' };
     th.appendChild(t);
   });
@@ -1037,7 +1104,7 @@ async function regenerer(type,index){
     const active=$(type==='zone'?'#zc'+index+' .moreVersions':'#bc'+index+' .force');
     document.querySelectorAll('.moreVersions,.force').forEach(b=>b.disabled=true);
     if(active) active.textContent='Calcul en cours…';
-    await api(`/api/job/${job.id}/regenerate`,{type,index});
+    await api(`/api/job/${job.id}/regenerate`,{type,index,ia:iaChoisie()});
     while(true){
       await new Promise(r=>setTimeout(r,1500));
       const j=await api('/api/job/'+job.id);
@@ -1056,7 +1123,7 @@ async function regenerer(type,index){
   }catch(e){ if(st.job===job) status(e.message,true) }
   finally{ if(st.regen===job.id) st.regen=null; if(st.job===job){
     document.querySelectorAll('.moreVersions,.force').forEach(b=>{
-      b.disabled=false; b.textContent=b.classList.contains('moreVersions')?'+ 6 versions':'Générer avec SDXL · 6 versions';
+      b.disabled=false; b.textContent=b.classList.contains('moreVersions')?'+ 6 versions':"Générer avec l'IA · 6 versions";
     });
     updateApply()
   } }
@@ -1284,7 +1351,7 @@ $('#qAdd').onclick=async()=>{
   const paths=st.files.map(x=>x.path), masques={};
   for(const p of paths){ const pg=st.pages[p]; if(pg&&pg.job&&pg.job.state==='fini') continue; const m=maskOf(p); if(m) masques[p]=m }
   const body={paths, masques, opts:detectOpts(), qualite:document.querySelector('input[name=q]:checked').value,
-    prompt:$('#prompt').value, prompt_auto:$('#oAuto').checked, systeme_ia:$('#oSysteme').checked, tout_sdxl:$('#oTout').checked, mode:document.querySelector('input[name=qmode]:checked').value,
+    prompt:$('#prompt').value, prompt_auto:$('#oAuto').checked, systeme_ia:$('#oSysteme').checked, tout_sdxl:$('#oTout').checked, ia:iaChoisie(), mode:document.querySelector('input[name=qmode]:checked').value,
     dest:$('#outDir').value.trim()};
   try{
     const b=$('#qAdd'); b.disabled=true;
@@ -1365,6 +1432,7 @@ if(store.get('lettres')==='1') $('#oLettres').checked=true; $('#oLettres').oncha
 if(store.get('auto')==='0') $('#oAuto').checked=false; $('#oAuto').onchange=e=>store.set('auto',e.target.checked?'1':'0');
 refreshQueue();
 syncQuality();
+iaMaj().catch(()=>{});
 api('/api/info').then(i=>{ $('#gpu').textContent=i.gpu||'GPU non détecté'; $('#oldServer').hidden=!!i.tout_sdxl }).catch(()=>{});
 const d=store.get('dir'); if(d) $('#dir').value=d;  // liste vide au lancement : le dossier n'est rouvert que sur OK
 </script>

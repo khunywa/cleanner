@@ -83,6 +83,57 @@ def perf():
     return {"etapes": profil.ETAPES, "historique": h}
 
 
+# ---------- choix de l'IA de dessin ----------
+@app.get("/api/ias")
+def ias_etat():
+    return M.ias.etat()
+
+
+class CleReq(BaseModel):
+    cle: str
+
+
+@app.post("/api/ias/cle")
+def ias_cle(r: CleReq):
+    try:
+        M.ias.connecter(r.cle)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/ias/{ia}/{action}")
+def ias_action(ia: str, action: str):
+    if ia not in M.ias.CATALOGUE:
+        raise HTTPException(404, "IA inconnue")
+    try:
+        if action == "telecharger":
+            M.ias.telecharger(ia)
+        elif action == "annuler":
+            M.ias.annuler(ia)
+        elif action == "supprimer":
+            if not M.GPU_LOCK.acquire(blocking=False):
+                raise ValueError("Attends la fin de la génération en cours.")
+            try:
+                M.oublier_ia(ia)
+                M.ias.supprimer(ia)
+            finally:
+                M.GPU_LOCK.release()
+        else:
+            raise HTTPException(404, "Action inconnue")
+    except (ValueError, OSError) as e:
+        raise HTTPException(409, str(e))
+    return M.ias.etat()
+
+
+def _verifier_ia(ia):
+    """Refuse tout de suite une IA inconnue ou pas encore telechargee (SDXL se telecharge seul, comme avant)."""
+    if ia not in M.ias.CATALOGUE:
+        raise HTTPException(400, "IA inconnue")
+    if ia != M.ias.SDXL and M.ias.dossier(ia) is None:
+        raise HTTPException(409, f"{M.ias.fiche(ia)['nom']} n'est pas téléchargée : clique sur « Changer d'IA ».")
+
+
 @app.get("/api/info")
 def info():
     return {"tout_sdxl": True, "qualites": M.QUALITES, "gpu": M.torch.cuda.get_device_name(0) if M.torch.cuda.is_available() else None}
@@ -506,6 +557,7 @@ class GenReq(BaseModel):
     prompt_auto: bool = False   # champ Decor vide : decrire le decor de chaque zone (Florence-2)
     systeme_ia: bool = True
     tout_sdxl: bool = False
+    ia: str = "sdxl"
 
 
 class Annule(Exception):
@@ -524,9 +576,9 @@ def _preparer(base, z, zi, auto, j):
     return prep, leg
 
 
-def run_job(jid, path, mask, qualite, prompt, prompt_auto=False, systeme_ia=True, tout_sdxl=False):
+def run_job(jid, path, mask, qualite, prompt, prompt_auto=False, systeme_ia=True, tout_sdxl=False, ia="sdxl"):
     j = JOBS[jid]
-    j["reglages"] = dict(qualite=qualite, prompt=prompt, prompt_auto=prompt_auto, systeme_ia=systeme_ia)
+    j["reglages"] = dict(qualite=qualite, prompt=prompt, prompt_auto=prompt_auto, systeme_ia=systeme_ia, ia=ia)
     p = profil.Profil("generation", path, qualite=qualite); profil.activer(p)
     cpu = None
     try:
@@ -555,10 +607,10 @@ def run_job(jid, path, mask, qualite, prompt, prompt_auto=False, systeme_ia=True
                 raise ValueError("Le masque est vide : peins d'abord sur les textes à effacer.")
             if zs:
                 j["message"] = "Chargement de l'IA…"
-                M.pipe(); M.lama()
+                M.pipe(ia); M.lama()
             n = M.QUALITES[qualite]["variantes"]
             seeds = list(range(1, n + 1))
-            j["total"] = len(zs) * n * M.steps_per_variant(qualite)
+            j["total"] = len(zs) * n * M.steps_per_variant(qualite, ia)
             t0 = time.time()
 
             def tick():
@@ -579,10 +631,10 @@ def run_job(jid, path, mask, qualite, prompt, prompt_auto=False, systeme_ia=True
                 with profil.etape("attente_cpu", zone=zi):
                     prep, leg = preps[zi].result()
                 crop, alpha, res = M.generate_zone(base, z, seeds, qualite, leg[0] if leg else prompt,
-                                                   on_step=tick, prep=prep, zi=zi)
+                                                   on_step=tick, prep=prep, zi=zi, ia=ia)
                 j["data"].append(dict(x=z[0], y=z[1], side=z[2], crop=crop, alpha=alpha, res=res))
                 j["zones"].append(dict(x=z[0], y=z[1], side=z[2], seeds=seeds, decor=leg[1] if leg else None,
-                                       prompt=leg[0] if leg else prompt))
+                                       prompt=leg[0] if leg else prompt, ias=[ia] * len(seeds)))
             j["state"] = "fini"; j["message"] = f"Terminé en {time.time() - t0:.0f} s"
     except Annule:
         j["state"] = "erreur"; j["message"] = "Génération annulée"
@@ -606,7 +658,7 @@ def _masque_png_brut(png, H, W):
     return ((a > 10) * 255).astype(np.uint8)
 
 
-def creer_job(path, mask, qualite, prompt="", prompt_auto=False, fil=True, sur_id=None, systeme_ia=True, tout_sdxl=False):
+def creer_job(path, mask, qualite, prompt="", prompt_auto=False, fil=True, sur_id=None, systeme_ia=True, tout_sdxl=False, ia="sdxl"):
     """Enregistre une generation et la lance (dans un fil, ou ici meme si fil=False). Renvoie son id.
     sur_id(jid) est appele des que l'id existe (avant la generation, utile si fil=False)."""
     if qualite not in M.QUALITES and qualite != "bulles":
@@ -620,7 +672,7 @@ def creer_job(path, mask, qualite, prompt="", prompt_auto=False, fil=True, sur_i
             _liberer(old)
     JOBS[jid] = dict(state="en cours", message="En attente du GPU…", done=0, total=1, eta=None,
                      zones=[], data=[], path=path, bulles=None, nbulles=0)
-    args = (jid, path, mask, qualite, prompt, prompt_auto, systeme_ia, tout_sdxl)
+    args = (jid, path, mask, qualite, prompt, prompt_auto, systeme_ia, tout_sdxl, ia)
     if sur_id:
         sur_id(jid)
     if fil:
@@ -634,9 +686,11 @@ def creer_job(path, mask, qualite, prompt="", prompt_auto=False, fil=True, sur_i
 def generate(r: GenReq):
     if r.qualite not in M.QUALITES and r.qualite != "bulles":
         raise HTTPException(400, "Qualité inconnue")
+    if r.qualite != "bulles":
+        _verifier_ia(r.ia)
     H, W = get_doc(r.path)["base"].shape[:2]
     return {"job": creer_job(r.path, masque_de_png(r.mask, H, W), r.qualite, r.prompt, r.prompt_auto,
-                             systeme_ia=r.systeme_ia, tout_sdxl=r.tout_sdxl)}
+                             systeme_ia=r.systeme_ia, tout_sdxl=r.tout_sdxl, ia=r.ia)}
 
 
 # ---------- resultats stockes sur disque ----------
@@ -849,9 +903,10 @@ def job_patch(jid: str, zi: int, seed: int):
 class RegenReq(BaseModel):
     type: str  # zone ou region
     index: int
+    ia: str = ""  # vide = celle de la generation
 
 
-def _regenerer(jid, type_, index):
+def _regenerer(jid, type_, index, ia="sdxl"):
     j = JOBS[jid]
     r = j["regen"]
     try:
@@ -879,9 +934,9 @@ def _regenerer(jid, type_, index):
                 if type_ == "zone":
                     start = max(_graines(j, index), default=0) + 1
                     seeds = list(range(start, start + 6))
-                r["message"] = f"Zone {len(result)+1}/{len(zs)}" if M.sdxl_charge() else "Chargement de l'IA…"
+                r["message"] = f"Zone {len(result)+1}/{len(zs)}" if M.ia_chargee() == ia else "Chargement de l'IA…"
                 crop, alpha, versions = M.generate_zone(base, z, seeds, "max", prompt,
-                    on_step=lambda: r.update(done=r["done"] + 1))
+                    on_step=lambda: r.update(done=r["done"] + 1), ia=ia)
                 result.append((z, crop, alpha, versions))
         # Publier les variantes seulement quand toutes sont disponibles.
         with REGEN_LOCK:
@@ -890,12 +945,14 @@ def _regenerer(jid, type_, index):
                 old.update(res={**old["res"], **versions})
                 old.pop("fichier", None)  # réécrire aussi les nouvelles variantes si le résultat était sur disque
                 j["data"][index] = old
-                j["zones"][index]["seeds"] = list(old["res"])
+                info["ias"] = (info.get("ias") or ["sdxl"] * len(info["seeds"])) + [ia] * len(versions)
+                info["seeds"] = list(old["res"])
             else:
                 for z, crop, alpha, versions in result:
                     x, y, side = z[:3]
                     j["data"].append(dict(x=x, y=y, side=side, crop=crop, alpha=alpha, res=versions))
-                    j["zones"].append(dict(x=x, y=y, side=side, seeds=list(versions), decor=None, prompt=prompt))
+                    j["zones"].append(dict(x=x, y=y, side=side, seeds=list(versions), decor=None, prompt=prompt,
+                                           ias=[ia] * len(versions)))
                 j.setdefault("forcees", []).append(index)
             if j.get("dossier"):
                 stocker_job(jid, j["dossier"])
@@ -920,8 +977,10 @@ def regenerer(jid: str, req: RegenReq):
             raise HTTPException(400, "Type inconnu")
         if not 0 <= req.index < n or (req.type == "region" and req.index in j.get("forcees", [])):
             raise HTTPException(404, "Zone introuvable")
+        ia = req.ia or j.get("reglages", {}).get("ia", "sdxl")
+        _verifier_ia(ia)
         j["regen"] = dict(state="en cours", done=0, message="En attente du GPU…")
-        threading.Thread(target=_regenerer, args=(jid, req.type, req.index), daemon=True).start()
+        threading.Thread(target=_regenerer, args=(jid, req.type, req.index, ia), daemon=True).start()
     return {"ok": True}
 
 
@@ -1028,7 +1087,8 @@ def _masque_page(path, opts, png=None):
 
 def _generer_page(path, mask, r, sur_id):
     return creer_job(path, mask, r.get("qualite", "normal"), r.get("prompt", ""), r.get("prompt_auto", False),
-                     fil=False, sur_id=sur_id, systeme_ia=r.get("systeme_ia", True), tout_sdxl=r.get("tout_sdxl", False))
+                     fil=False, sur_id=sur_id, systeme_ia=r.get("systeme_ia", True), tout_sdxl=r.get("tout_sdxl", False),
+                     ia=r.get("ia", "sdxl"))
 
 
 def _annuler_job(jid, liberer=False):
@@ -1064,6 +1124,7 @@ class FileReq(BaseModel):
     prompt_auto: bool = True
     systeme_ia: bool = True
     tout_sdxl: bool = False
+    ia: str = "sdxl"
     mode: str = "preparer"      # "preparer" (versions a choisir ensuite) ou "appliquer" (version 1 ecrite)
     dest: str = ""
     nom: str = ""
@@ -1081,6 +1142,8 @@ def file_ajouter(r: FileReq):
         raise HTTPException(400, "Aucun PSD à traiter")
     if r.qualite not in M.QUALITES and r.qualite != "bulles":
         raise HTTPException(400, "Qualité inconnue")
+    if r.qualite != "bulles":
+        _verifier_ia(r.ia)
     if r.mode not in ("preparer", "appliquer"):
         raise HTTPException(400, "Mode inconnu")
     dest = r.dest.strip().strip('"')
@@ -1088,7 +1151,7 @@ def file_ajouter(r: FileReq):
         raise HTTPException(400, f"Dossier de sortie introuvable : {dest}")
     masques = {p: base64.b64decode(u.split(",", 1)[1]) for p, u in r.masques.items() if p in paths and u}
     reglages = dict(opts=r.opts, qualite=r.qualite, prompt=r.prompt, prompt_auto=r.prompt_auto,
-                    systeme_ia=r.systeme_ia, tout_sdxl=r.tout_sdxl, mode=r.mode, dest=dest)
+                    systeme_ia=r.systeme_ia, tout_sdxl=r.tout_sdxl, mode=r.mode, dest=dest, ia=r.ia)
     return {"id": file_attente().ajouter(paths, reglages, masques, r.nom)}
 
 

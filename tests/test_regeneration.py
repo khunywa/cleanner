@@ -39,7 +39,7 @@ def test_forcer_tout_et_apercu_transparent(monkeypatch):
         im = Image.open(io.BytesIO(client.get(f"/api/job/{jid}/0/1.png").content))
         assert im.getchannel("A").getextrema() == (0, 255)
         page = client.get("/")
-        assert "+ 6 versions" in page.text and "Forcer SDXL" in page.text
+        assert "+ 6 versions" in page.text and "Forcer l'IA" in page.text
         assert page.headers["cache-control"] == "no-store"
     finally:
         app.JOBS.pop(jid)
@@ -76,7 +76,7 @@ def test_regenerer_region_et_zone_sur_disque(tmp_path, monkeypatch):
     base = np.zeros((160, 160, 3), np.uint8)
     monkeypatch.setattr(app, "get_doc", lambda path: {"base": base})
 
-    def generate(base, z, seeds, quality, prompt, on_step=None):
+    def generate(base, z, seeds, quality, prompt, on_step=None, ia="sdxl"):
         x, y, side, mask = z
         return (base[y:y+side, x:x+side].copy(), mask.astype(np.float32)/255,
                 {s: np.full((side, side, 3), s, np.uint8) for s in seeds})
@@ -89,12 +89,13 @@ def test_regenerer_region_et_zone_sur_disque(tmp_path, monkeypatch):
         assert j["regen"]["state"] == "fini", j["regen"]
         assert j["forcees"] == [0] and len(j["zones"]) == 1
         j["regen"] = dict(state="en cours", done=0)
-        app._regenerer(jid, "zone", 0)
+        app._regenerer(jid, "zone", 0, "klein")
         assert j["regen"]["state"] == "fini"
         assert len(app._graines(j, 0)) == 12
         assert len(app._patch_bulles(j, {"bulles": 1})) == 1
         del app.JOBS[jid]
         assert app.restaurer_job(jid, str(tmp_path))
         assert len(app._graines(app.JOBS[jid], 0)) == 12
+        assert app.JOBS[jid]["zones"][0]["ias"] == ["sdxl"] * 6 + ["klein"] * 6    # on sait quelle IA a fait quoi
     finally:
         app.JOBS.pop(jid, None)

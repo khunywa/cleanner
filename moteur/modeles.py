@@ -12,10 +12,11 @@ RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(RACINE, "models")
 DETECTOR = os.path.join(MODELS_DIR, "comictextdetector.pt.onnx")
 TAGS_DIR = os.path.join(MODELS_DIR, "tags")
-SDXL_ID = "diffusers/stable-diffusion-xl-1.0-inpainting-0.1"
+APPAREIL = "cuda"          # les IA de dessin tournent sur la carte graphique
 
 GPU_LOCK = threading.Lock()
 _pipe = _lama = _det = _ocr = None
+_pipe_ia = "sdxl"          # quelle IA de dessin est dans _pipe
 DETECT_GPU = os.environ.get("CLEAN_DETECT_GPU", "1") != "0"   # CLEAN_DETECT_GPU=0 : toujours sur le CPU
 _det_gpu = None   # None = pas encore charge ; False = indisponible (on reste sur le CPU)
 _DET_GPU_LOCK = threading.Lock()   # un seul chargement (prechauffage et 1re detection simultanes)
@@ -140,8 +141,23 @@ def activite():
     _dernier_usage = time.monotonic()
 
 
-def sdxl_charge():
-    return _pipe is not None
+def ia_chargee():
+    """Nom de l'IA de dessin en memoire, ou None."""
+    return _pipe_ia if _pipe is not None else None
+
+
+def _vider():
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()     # rend vraiment la memoire de la carte aux autres logiciels
+
+
+def oublier_ia(ia):
+    """Decharge cette IA si c'est elle qui est en memoire (avant de l'effacer du disque). Sous GPU_LOCK."""
+    global _pipe
+    if ia_chargee() == ia:
+        _pipe = None
+        _vider()
 
 
 def liberer_si_repos():
@@ -159,9 +175,7 @@ def liberer_si_repos():
             return False
         _pipe = None
         legende.decharger()
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()     # rend vraiment la memoire de la carte aux autres logiciels
+        _vider()
     finally:
         GPU_LOCK.release()
     print("Mémoire libérée : l'IA se rechargera à la prochaine génération.")
@@ -178,19 +192,18 @@ def surveiller_repos(pas=15):
             print("Libération de la mémoire impossible :", e)
 
 
-def pipe():
-    global _pipe
+def pipe(ia="sdxl"):
+    """L'IA de dessin demandee, seule en memoire : celle d'avant est d'abord dechargee. Sous GPU_LOCK."""
+    global _pipe, _pipe_ia
     activite()
+    if _pipe is not None and _pipe_ia != ia:
+        _pipe = None
+        _vider()
     if _pipe is None:
         with etape("chargement_modeles", sync=True):
-            from diffusers import StableDiffusionXLInpaintPipeline, DPMSolverMultistepScheduler
-            _pipe = StableDiffusionXLInpaintPipeline.from_pretrained(
-                SDXL_ID,
-                torch_dtype=torch.float16, variant="fp16").to("cuda")
-            _pipe.scheduler = DPMSolverMultistepScheduler.from_config(
-                _pipe.scheduler.config, use_karras_sigmas=True, algorithm_type="dpmsolver++")
-            _pipe.vae.config.force_upcast = False
-            _pipe.set_progress_bar_config(disable=True)
+            from . import ias
+            _pipe = ias.charger(ia, APPAREIL)
+            _pipe_ia = ia
     return _pipe
 
 

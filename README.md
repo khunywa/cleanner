@@ -60,6 +60,20 @@ installer.bat -ReinstallerTorch    # remplace le PyTorch installé
 
 Au premier usage, SDXL Inpainting (`diffusers/stable-diffusion-xl-1.0-inpainting-0.1`, ≈ 7 Go), LaMa et le tagger du décor (≈ 1,2 Go) se téléchargent tout seuls.
 
+### Choisir l'IA de dessin
+
+Dans « 3 · Qualité », le bouton **Changer d'IA** ouvre la liste des IA. « Télécharger » la met sur le PC (on peut annuler), « Utiliser » la choisit pour les prochaines générations, la file d'attente et « + 6 versions ». On peut donc générer une zone avec une IA, en choisir une autre, puis cliquer sur « + 6 versions » : les versions des deux IA s'affichent côte à côte.
+
+| IA | Téléchargement | Remarque |
+|---|---|---|
+| SDXL Inpainting | ≈ 7 Go | par défaut |
+| RORem | ≈ 7 Go | SDXL entraîné pour effacer |
+| FLUX.2 klein 4B | ≈ 16 Go | 2026, 4 étapes de calcul |
+| Z-Image Turbo | ≈ 33 Go | pas encore essayée |
+| FLUX 3 Image Klein | ≈ 20 Go | pas encore essayée ; compte Hugging Face gratuit et licence à accepter |
+
+Les IA sont rangées dans le cache Hugging Face (`~/.cache/huggingface`), et la clé du compte au même endroit : elle n'est jamais écrite dans le projet. FLUX et Z-Image demandent `diffusers` 0.43 ou plus : relance `installer.bat` après une mise à jour. Avec moins de 24 Go de mémoire vidéo, leurs différentes parties passent sur la carte l'une après l'autre, ce qui occupe jusqu'à 20 Go de RAM.
+
 <details><summary>Installation à la main</summary>
 
 ```powershell

@@ -24,26 +24,27 @@ def _repos(monkeypatch, s):
 
 
 def test_decharge_apres_le_delai(charge, monkeypatch):
-    _repos(monkeypatch, 290); assert not modeles.liberer_si_repos() and M.sdxl_charge()
+    _repos(monkeypatch, 290); assert not modeles.liberer_si_repos() and M.ia_chargee()
     _repos(monkeypatch, 301); assert modeles.liberer_si_repos()
-    assert not M.sdxl_charge() and not legende.charge() and not M.GPU_LOCK.locked()
+    assert not M.ia_chargee() and not legende.charge() and not M.GPU_LOCK.locked()
     assert not modeles.liberer_si_repos()                       # plus rien a rendre
 
 
 def test_jamais_pendant_une_generation(charge, monkeypatch):
     _repos(monkeypatch, 9999)
     with M.GPU_LOCK:
-        assert not modeles.liberer_si_repos() and M.sdxl_charge() and legende.charge()
+        assert not modeles.liberer_si_repos() and M.ia_chargee() and legende.charge()
 
 
 def test_une_utilisation_relance_le_delai(charge, monkeypatch):
+    monkeypatch.setattr(modeles, "_pipe_ia", "sdxl")
     _repos(monkeypatch, 9999); assert M.pipe() is modeles._pipe
-    assert not modeles.liberer_si_repos() and M.sdxl_charge()
+    assert not modeles.liberer_si_repos() and M.ia_chargee()
 
 
 def test_zero_desactive(charge, monkeypatch):
     monkeypatch.setattr(modeles, "REPOS", 0); _repos(monkeypatch, 9999)
-    assert not modeles.liberer_si_repos() and M.sdxl_charge()
+    assert not modeles.liberer_si_repos() and M.ia_chargee()
 
 
 def test_reglage(monkeypatch):
@@ -70,4 +71,4 @@ def test_boucle_puis_rechargement(monkeypatch):
             time.sleep(.05)
     finally:
         arret.set(); f.join()
-    gc.collect(); assert ref() is None and not M.sdxl_charge()
+    gc.collect(); assert ref() is None and not M.ia_chargee()

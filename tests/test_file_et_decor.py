@@ -86,14 +86,14 @@ def test_legende_zone_prompt(monkeypatch):
 def _faux_modeles(monkeypatch, prompts):
     """SDXL, LaMa et le tagger remplaces par des fonctions instantanees ; les prompts recus sont notes."""
     import app
-    monkeypatch.setattr(app.M, "pipe", lambda: None); monkeypatch.setattr(app.M, "lama", lambda: None)
+    monkeypatch.setattr(app.M, "pipe", lambda ia: None); monkeypatch.setattr(app.M, "lama", lambda: None)
 
     def prep(base, z, zi=None):
         x0, y0, s, cm = z
         crop = base[y0:y0 + s, x0:x0 + s].copy()
         return crop, cm, (cm > 0).astype(np.float32), crop
 
-    def gen(base, z, seeds, qualite, prompt, on_step=None, prep=None, zi=None):
+    def gen(base, z, seeds, qualite, prompt, on_step=None, prep=None, zi=None, ia="sdxl"):
         prompts.append(prompt)
         crop, _, alpha, _ = prep
         for _ in range(len(seeds) * M.steps_per_variant(qualite)):

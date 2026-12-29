@@ -1,7 +1,8 @@
-"""Entraine FLUX.2 klein a retrouver le dessin sous le texte, sur les paires de paires.py (entrainer_flux2.ipynb).
+"""Entraine SDXL, RORem et FLUX.2 klein a retrouver le dessin sous le texte, sur les paires de paires.py
+(entrainer_flux2.ipynb), puis compare toutes les IA.
 
-L'entrainement se fait sur FLUX.2 klein *base* ; le resultat (un petit fichier LoRA) s'applique ensuite a la version
-rapide que l'app utilise. Il se pose dans models/loras/klein.safetensors : l'app propose alors « FLUX.2 entraînée »."""
+Chaque resultat est un petit fichier LoRA (sdxl, rorem ou klein.safetensors) a poser dans models/loras/ : l'app propose
+alors l'IA « entraînée » correspondante."""
 import gc, hashlib, json, math, os, random, shutil, time
 
 import numpy as np
@@ -16,7 +17,6 @@ BASE = "black-forest-labs/FLUX.2-klein-base-4B"
 # attention des 5 blocs doubles ET des 20 blocs simples (l'essentiel du modele)
 CIBLES = (r"(transformer_blocks\.\d+\.attn\.(to_q|to_k|to_v|to_out\.0|add_q_proj|add_k_proj|add_v_proj|to_add_out)"
           r"|single_transformer_blocks\.\d+\.attn\.(to_qkv_mlp_proj|to_out))")
-NOM = "klein.safetensors"
 
 
 def _vider():
@@ -83,56 +83,165 @@ def _perte(tr, ex, sigma, bruit, texte, tids, app):
     return (((v.float() - (bruit - vrai)) ** 2) * w).sum() / (w.sum() * vrai.size(-1))
 
 
-def entrainer(travail, pas=600, rang=16, lr=1e-4, taille=768, sauver=50, appareil="cuda", base=None):
-    """Renvoie le chemin du fichier entraine. Une relance reprend au dernier point sauve."""
+class _Klein:
+    """FLUX.2 klein : on entraine la version *base*, et le resultat s'applique a la version rapide."""
+    cibles, taille, accum = CIBLES, 768, 4
+    reperes = (0.35, 0.6, 0.85)
+
+    def __init__(self, ia, app, base):
+        self.ia, self.app, self.d = ia, app, ias.dossier(ia)
+        if base is None:
+            from huggingface_hub import snapshot_download
+            print("Téléchargement de la version à entraîner (≈ 8 Go)…", flush=True)
+            base = snapshot_download(BASE, allow_patterns=["transformer/*"])
+        self.base = base
+
+    def images(self, d, train, test, taille):
+        from diffusers import AutoencoderKLFlux2, Flux2KleinInpaintPipeline
+        app = self.app
+        t = modeles.texte(self.ia, generation._phrase(""), garder=True)
+        self.texte = (t[0] if isinstance(t, (list, tuple)) else t).to(app, torch.bfloat16)
+        self.tids = Flux2KleinInpaintPipeline._prepare_text_ids(self.texte).to(app)
+        p = _pipe(self.d, vae=AutoencoderKLFlux2.from_pretrained(self.d, subfolder="vae", torch_dtype=torch.bfloat16)).to(app)
+        return ([_encoder(p, d, e, taille, app, m) for e in train for m in (False, True)],
+                [_encoder(p, d, e, taille, app) for e in test])
+
+    def reseau(self):
+        from diffusers import Flux2Transformer2DModel
+        return Flux2Transformer2DModel.from_pretrained(self.base, subfolder="transformer", torch_dtype=torch.bfloat16)
+
+    def moment(self):
+        # l'app calcule en 4 etapes, surtout dans le bruit fort : on y tire plus souvent
+        return torch.sigmoid(torch.randn((), device=self.app) + 0.4).clamp(0.02, 0.98)
+
+    def perte(self, net, e, s, bruit, apprend=False):
+        return _perte(net, e, torch.as_tensor(s, device=self.app), bruit, self.texte, self.tids, self.app)
+
+    def ecrire(self, dossier, lora, nom):
+        from diffusers import Flux2KleinInpaintPipeline
+        Flux2KleinInpaintPipeline.save_lora_weights(dossier, transformer_lora_layers=lora, weight_name=nom)
+
+
+class _Sdxl:
+    """SDXL Inpainting et RORem : meme reseau (9 canaux : dessin bruite, masque, dessin troue)."""
+    cibles, taille, accum = ["to_q", "to_k", "to_v", "to_out.0"], 1024, 2
+    reperes = (300, 550, 800)
+
+    def __init__(self, ia, app, base):
+        self.ia, self.app, self.d = ia, app, ias.dossier(ia)
+        self.k = dict(variant=ias.fiche(ia)["variante"])
+
+    def images(self, d, train, test, taille):
+        from diffusers import AutoencoderKL, DDPMScheduler, StableDiffusionXLInpaintPipeline
+        app = self.app
+        p = StableDiffusionXLInpaintPipeline.from_pretrained(self.d, unet=None, vae=None, torch_dtype=torch.float32, **self.k).to(app)
+        # la phrase de l'app ; parfois celle qu'elle demande d'eviter, car l'app calcule les deux
+        self.textes = [[x.to(app, torch.bfloat16) for x in p.encode_prompt(t, device=app, do_classifier_free_guidance=False)[::2]]
+                       for t in (generation.DEFAULT_PROMPT, generation.NEG)]
+        self.sch = DDPMScheduler.from_config(p.scheduler.config)
+        del p; _vider()
+        vae = AutoencoderKL.from_pretrained(self.d, subfolder="vae", torch_dtype=torch.float32, **self.k).to(app)
+        self.tid = torch.tensor([[taille, taille, 0, 0, taille, taille]], device=app, dtype=torch.bfloat16)
+
+        def une(e, miroir=False):
+            def im(c, mode, filtre):
+                x = Image.open(os.path.join(d, e[c])).convert(mode).resize((taille, taille), filtre)
+                return np.array(x.transpose(Image.FLIP_LEFT_RIGHT) if miroir else x)
+            vers = lambda x: torch.from_numpy(x.astype(np.float32) / 127.5 - 1).permute(2, 0, 1)[None].to(app)
+            m = torch.from_numpy((im("mask", "L", Image.NEAREST) > 127).astype(np.float32))[None, None]
+            z = lambda x: (vae.encode(x).latent_dist.mode() * vae.config.scaling_factor).cpu()
+            vrai = z(vers(im("gt", "RGB", Image.LANCZOS)))
+            troue = z(vers(im("pre", "RGB", Image.LANCZOS)) * (m.to(app) < 0.5))
+            return [vrai, troue, torch.nn.functional.interpolate(m, size=vrai.shape[-2:])]
+        return [une(e, m) for e in train for m in (False, True)], [une(e) for e in test]
+
+    def reseau(self):
+        from diffusers import UNet2DConditionModel
+        return UNet2DConditionModel.from_pretrained(self.d, subfolder="unet", torch_dtype=torch.bfloat16, **self.k)
+
+    def moment(self):
+        return int(torch.randint(20, 1000, ()))
+
+    def perte(self, net, e, t, bruit, apprend=False):
+        vrai, troue, m = (x.to(self.app) for x in e)
+        t = torch.tensor([t], device=self.app)
+        x = self.sch.add_noise(vrai, bruit, t)
+        texte, resume = self.textes[1 if apprend and random.random() < 0.1 else 0]
+        with torch.autocast(self.app, dtype=torch.bfloat16):
+            v = net(torch.cat([x, m, troue], 1).to(torch.bfloat16), t, encoder_hidden_states=texte,
+                    added_cond_kwargs=dict(text_embeds=resume, time_ids=self.tid), return_dict=False)[0]
+        but = self.sch.get_velocity(vrai, bruit, t) if self.sch.config.prediction_type == "v_prediction" else bruit
+        w = 0.1 + 0.9 * m
+        return (((v.float() - but) ** 2) * w).sum() / (w.sum() * vrai.size(1))
+
+    def ecrire(self, dossier, lora, nom):
+        from diffusers import StableDiffusionXLInpaintPipeline
+        StableDiffusionXLInpaintPipeline.save_lora_weights(dossier, unet_lora_layers=lora, weight_name=nom)
+
+
+ENTRAINABLES = dict(sdxl=_Sdxl, rorem=_Sdxl, klein=_Klein)
+
+
+def _carte():
+    if not torch.cuda.is_available():
+        raise SystemExit("Pas de carte graphique : Exécution > Modifier le type d'exécution > GPU L4.")
+    go = torch.cuda.get_device_properties(0).total_memory / 2**30
+    if go < 20:
+        raise SystemExit(f"Cette carte n'a que {go:.0f} Go : il faut une L4 (Exécution > Modifier le type d'exécution).")
+
+
+def entrainer_tous(travail, choix=("klein", "sdxl", "rorem"), **k):
+    """L'une apres l'autre. Une IA qui echoue n'arrete pas les autres."""
+    if k.get("appareil", "cuda") == "cuda":
+        _carte()
+    faits = {}
+    for n, ia in enumerate(choix, 1):
+        print(f"\n=== {ias.fiche(ia)['nom']} ({n}/{len(choix)}) ===", flush=True)
+        try:
+            faits[ia] = entrainer(travail, ia=ia, **k)
+        except Exception as e:
+            faits[ia] = None; print(f"ÉCHEC : {type(e).__name__} : {str(e)[:300]}", flush=True)
+        with modeles.GPU_LOCK:
+            modeles.oublier_ia(ia)
+        _vider()
+    return faits
+
+
+def entrainer(travail, pas=600, rang=16, lr=1e-4, taille=None, sauver=50, appareil="cuda", base=None, ia="klein"):
+    """Renvoie le chemin du fichier entraine, ou None. Une relance reprend au dernier point sauve."""
     from peft import LoraConfig, get_peft_model_state_dict, set_peft_model_state_dict
-    from diffusers import Flux2KleinInpaintPipeline, Flux2Transformer2DModel
     app = appareil
     if app == "cuda":
-        if not torch.cuda.is_available():
-            raise SystemExit("Pas de carte graphique : Exécution > Modifier le type d'exécution > GPU L4.")
-        go = torch.cuda.get_device_properties(0).total_memory / 2**30
-        if go < 20:
-            raise SystemExit(f"Cette carte n'a que {go:.0f} Go : il faut une L4 (Exécution > Modifier le type d'exécution).")
+        _carte(); torch.cuda.reset_peak_memory_stats()
     d, train, test, _ = lire_paires(travail)
     if len(train) < 40 and app == "cuda":
         raise SystemExit(f"Seulement {len(train)} paires utilisables : il en faut au moins 40, et plutôt 200. Relance la case 2.")
     sortie = os.path.join(travail, "loras"); os.makedirs(sortie, exist_ok=True)
-    fichier, reprise = os.path.join(sortie, NOM), os.path.join(sortie, "reprise.pt")
+    nom = ia + ".safetensors"
+    fichier, reprise = os.path.join(sortie, nom), os.path.join(sortie, f"reprise_{ia}.pt")
     etat = None
     if os.path.exists(reprise):
         etat = torch.load(reprise, map_location="cpu", weights_only=True)
         if etat["rang"] != rang or etat["pas_total"] != pas:
             print("Réglages différents : l'entraînement repart de zéro."); etat = None
         elif etat["pas"] >= pas:
-            print("Déjà entraînée avec ces réglages."); return fichier
+            print("Déjà entraînée avec ces réglages."); return fichier if os.path.exists(fichier) else None
 
-    essai.telecharger("klein")
-    dm = ias.dossier("klein")
-    if base is None:
-        from huggingface_hub import snapshot_download
-        print("Téléchargement de la version à entraîner (≈ 8 Go)…", flush=True)
-        base = snapshot_download(BASE, allow_patterns=["transformer/*"])
-    texte = modeles.texte("klein", generation._phrase(""), garder=True)
-    texte = (texte[0] if isinstance(texte, (list, tuple)) else texte).to(app, torch.bfloat16)
-    tids = Flux2KleinInpaintPipeline._prepare_text_ids(texte).to(app)
-
+    essai.telecharger(ia)
+    f = ENTRAINABLES[ia](ia, app, base)
     print("Préparation des images…", flush=True)
-    from diffusers import AutoencoderKLFlux2
-    p = _pipe(dm, vae=AutoencoderKLFlux2.from_pretrained(dm, subfolder="vae", torch_dtype=torch.bfloat16)).to(app)
     with torch.no_grad():
-        ex = [_encoder(p, d, e, taille, app, m) for e in train for m in (False, True)]
-        ev = [_encoder(p, d, e, taille, app) for e in test]
-    del p; _vider()
+        ex, ev = f.images(d, train, test, taille or f.taille)
+    _vider()
 
-    tr = Flux2Transformer2DModel.from_pretrained(base, subfolder="transformer", torch_dtype=torch.bfloat16).to(app)
+    tr = f.reseau().to(app)
     tr.requires_grad_(False); tr.enable_gradient_checkpointing()
-    tr.add_adapter(LoraConfig(r=rang, lora_alpha=rang, target_modules=CIBLES, init_lora_weights="gaussian"))
+    tr.add_adapter(LoraConfig(r=rang, lora_alpha=rang, target_modules=f.cibles, init_lora_weights="gaussian"))
     params = [q for q in tr.parameters() if q.requires_grad]
     for q in params:
         q.data = q.data.float()
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=1e-2)
-    accum, chauffe = 4, min(30, pas // 10 + 1)
+    accum, chauffe = f.accum, min(30, pas // 10 + 1)
     sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: min(1, (i + 1) / chauffe) * (0.55 + 0.45 * math.cos(math.pi * min(1, i / pas))))
     debut, meilleur = 0, None
     if etat:
@@ -144,9 +253,9 @@ def entrainer(travail, pas=600, rang=16, lr=1e-4, taille=768, sauver=50, apparei
         tr.eval(); g = torch.Generator().manual_seed(0); t = 0.0
         with torch.no_grad():
             for e in ev:
-                for s in (0.35, 0.6, 0.85):
+                for s in f.reperes:
                     b = torch.randn(e[0].shape, generator=g).to(app)
-                    t += float(_perte(tr, e, torch.tensor(s, device=app), b, texte, tids, app))
+                    t += float(f.perte(tr, e, s, b))
         tr.train(); return t / (3 * len(ev))
 
     def ecrire(chemin, faire):
@@ -155,8 +264,8 @@ def entrainer(travail, pas=600, rang=16, lr=1e-4, taille=768, sauver=50, apparei
     def sauver_lora():
         t = os.path.join(sortie, "tmp"); shutil.rmtree(t, ignore_errors=True)
         lora = {k: v.detach().cpu().half().contiguous() for k, v in get_peft_model_state_dict(tr).items()}
-        Flux2KleinInpaintPipeline.save_lora_weights(t, transformer_lora_layers=lora, weight_name=NOM)
-        os.replace(os.path.join(t, NOM), fichier); shutil.rmtree(t, ignore_errors=True)
+        f.ecrire(t, lora, nom)
+        os.replace(os.path.join(t, nom), fichier); shutil.rmtree(t, ignore_errors=True)
 
     if meilleur is None:
         depart = verifier(); meilleur = [depart, 0]; print(f"Erreur de départ sur les tests : {depart:.4f}", flush=True)
@@ -164,9 +273,7 @@ def entrainer(travail, pas=600, rang=16, lr=1e-4, taille=768, sauver=50, apparei
     for i in range(debut + 1, pas + 1):
         for _ in range(accum):
             e = ex[rnd.randrange(len(ex))]
-            # l'app calcule en 4 etapes, surtout dans le bruit fort : on y tire plus souvent
-            s = torch.sigmoid(torch.randn((), device=app) + 0.4).clamp(0.02, 0.98)
-            l = _perte(tr, e, s, torch.randn(e[0].shape, device=app), texte, tids, app) / accum
+            l = f.perte(tr, e, f.moment(), torch.randn(e[0].shape, device=app), apprend=True) / accum
             if not torch.isfinite(l):
                 raise RuntimeError("calcul invalide (nan) : entraînement arrêté, rien n'est abîmé.")
             l.backward(); cumul.append(float(l) * accum)
@@ -184,18 +291,21 @@ def entrainer(travail, pas=600, rang=16, lr=1e-4, taille=768, sauver=50, apparei
                    opt=opt.state_dict(), sch=sch.state_dict(), pas=i, pas_total=pas, rang=rang, meilleur=meilleur), c))
     if app == "cuda":
         print(f"Mémoire vidéo au plus : {torch.cuda.max_memory_allocated() / 2**30:.1f} Go")
-    del tr, opt, params, ex, ev; _vider()
+    del tr, opt, params, ex, ev, f; _vider()
     if not meilleur[1]:
         print("L'entraînement n'a rien amélioré sur les tests : aucun fichier gardé."); return None
     print(f"Meilleur point : pas {meilleur[1]}. Fichier : {fichier}")
     return fichier
 
 
-def comparer(travail, choix=("sdxl", "klein", "klein_perso"), versions=1, montrer=None):
+TOUTES = ("sdxl", "sdxl_perso", "rorem", "rorem_perso", "klein", "klein_perso", "zimage", "flux3")
+
+
+def comparer(travail, choix=TOUTES, versions=1, montrer=None):
     """Avant / apres entrainement, avec le code de dessin de l'app. Planches et mesures sur le Drive."""
     os.environ["CLEAN_LORAS"] = os.path.join(travail, "loras")
     d, _, test, reelles = lire_paires(travail)
-    out = os.path.join(travail, "comparaison_flux2"); os.makedirs(out, exist_ok=True)
+    out = os.path.join(travail, "comparaison"); os.makedirs(out, exist_ok=True)
     lire = lambda e, c, m="RGB": np.array(Image.open(os.path.join(d, e[c])).convert(m))
     zones = []
     for e in reelles + test:
@@ -206,6 +316,10 @@ def comparer(travail, choix=("sdxl", "klein", "klein_perso"), versions=1, montre
     lignes = []
     for ia in choix:
         nom = ias.fiche(ia)["nom"]
+        if not ias._presente(ia):
+            lignes.append(f"{nom} : pas encore entraînée, passée"); print(lignes[-1], flush=True); continue
+        if ias.fiche(ia)["compte"] and not ias.connecte():
+            lignes.append(f"{nom} : passée, il faut une clé Hugging Face (voir en haut)"); print(lignes[-1], flush=True); continue
         try:
             essai.telecharger(ia); err, t0 = [], time.time()
             for e, crop, cm, a, pre, vrai, cases in zones:
@@ -221,6 +335,8 @@ def comparer(travail, choix=("sdxl", "klein", "klein_perso"), versions=1, montre
         with modeles.GPU_LOCK:
             modeles.oublier_ia(ia)
         _vider()
+        if essai_seul(ia):                     # 20 a 33 Go, et plus besoin d'elle : place pour la suivante
+            ias.supprimer(ia)
     for i, z in enumerate(zones):
         im = essai._planche(z[6], os.path.join(out, f"{'test' if z[5] is not None else 'vraie'}_{i + 1:02d}.jpg"))
         if montrer and (z[5] is None or i < len(reelles) + 4):
@@ -230,6 +346,10 @@ def comparer(travail, choix=("sdxl", "klein", "klein_perso"), versions=1, montre
         f.write("\n".join(lignes) + "\n")
     print("\n" + "\n".join(lignes) + f"\nTout est sur ton Drive : {out}")
     return lignes
+
+
+def essai_seul(ia):
+    return torch.cuda.is_available() and ias.fiche(ia).get("essai", False)
 
 
 def _alpha(cm):

@@ -954,7 +954,7 @@ function iaDessine(){
     else if(i.compte&&!r.connecte) b='';
     else b=`<button data-a="telecharger" ${occupe?'disabled':''}>Télécharger</button>`;
     const suppr=i.installee&&!i.perso&&!cour&&!dl?'<button class="ic" data-a="supprimer" title="Effacer du disque" aria-label="Effacer du disque"><svg class="i"><use href="#i-trash"/></svg></button>':'';
-    return `<div class="ia" data-ia="${i.id}"><div class="t"><b>${escH(i.nom)}</b><span>${i.installee?(i.perso?'partage FLUX.2 klein':'≈ '+i.go+' Go')+' · sur ton PC':'≈ '+i.go+' Go à télécharger'}</span>${suppr}${b}</div>
+    return `<div class="ia" data-ia="${i.id}"><div class="t"><b>${escH(i.nom)}</b><span>${i.installee?(i.perso?'partage '+escH(i.partage):'≈ '+i.go+' Go')+' · sur ton PC':'≈ '+i.go+' Go à télécharger'}</span>${suppr}${b}</div>
       <p>${escH(i.resume)}</p>${i.essai?'<p class="alerte">Pas encore essayée : le résultat peut décevoir.</p>':''}
       ${!i.compatible?'<p class="alerte">Demande une mise à jour : ferme l’appli et relance installer.bat.</p>':''}
       ${dl?`<div class="progress"><i style="width:${t.total?100*t.fait/t.total:0}%"></i></div><p>${escH(t.message)} ${t.total?go(t.fait)+' / '+go(t.total)+' Go':''}</p>`:''}

@@ -212,3 +212,14 @@ def test_flux2_entrainee(cache, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="partage"):
         ias.supprimer("klein_perso")
     assert ias.dossier("klein") and ias.lora("klein") is None
+
+
+@pytest.mark.parametrize("ia", ["sdxl", "rorem"])
+def test_autres_ia_entrainees(cache, tmp_path, monkeypatch, ia):
+    monkeypatch.setenv("CLEAN_LORAS", str(tmp_path)); ids = lambda: {i["id"]: i for i in ias.etat()["ias"]}
+    assert ia + "_perso" not in ids()
+    (tmp_path / f"{ia}.safetensors").write_bytes(b"x")
+    i = ids(); assert i[ia + "_perso"]["partage"] == i[ia]["nom"] and len(i) == 6
+    assert ias.fiche(ia + "_perso")["repo"] == ias.fiche(ia)["repo"] and ias.lora(ia) is None
+    with pytest.raises(ValueError, match="partage"):
+        ias.supprimer(ia + "_perso")

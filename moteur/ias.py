@@ -41,11 +41,11 @@ CATALOGUE = {
 }
 
 
-# La meme FLUX.2 klein, avec ce que la team lui a appris (colab/entrainer_flux2.ipynb). Un petit fichier s'ajoute a elle :
-# elle n'apparait dans le menu que si ce fichier est la.
-PERSO = "klein_perso"
-CATALOGUE[PERSO] = dict(CATALOGUE["klein"], nom="FLUX.2 entraînée", lora="klein.safetensors",
-                        resume="FLUX.2 klein entraînée sur tes propres pages.")
+# Les memes IA, avec ce que la team leur a appris (colab/entrainer_flux2.ipynb). Un petit fichier s'ajoute a l'IA de
+# depart, qui ne change pas : la version entrainee n'apparait dans le menu que si ce fichier est la.
+for _ia, _nom in ((SDXL, "SDXL entraînée"), ("rorem", "RORem entraînée"), ("klein", "FLUX.2 entraînée")):
+    CATALOGUE[_ia + "_perso"] = dict(CATALOGUE[_ia], nom=_nom, lora=_ia + ".safetensors", partage=CATALOGUE[_ia]["nom"],
+                                     resume=CATALOGUE[_ia]["nom"] + " entraînée sur tes propres pages.")
 
 
 def lora(ia):
@@ -202,7 +202,7 @@ def annuler(ia):
 def supprimer(ia):
     """Retire l'IA du disque (elle pourra etre retelechargee)."""
     if fiche(ia).get("lora"):
-        raise ValueError("Elle partage ses fichiers avec FLUX.2 klein : efface plutôt celle-ci.")
+        raise ValueError(f"Elle partage ses fichiers avec {fiche(ia)['partage']} : efface plutôt celle-ci.")
     if _dl.get(ia, {}).get("etat") == "en cours":
         raise ValueError("Annule d'abord le téléchargement.")
     # par l'outil de Hugging Face : selon sa version, les gros fichiers sont dans un dossier commun a toutes les IA
@@ -254,7 +254,7 @@ def etat():
         if not _presente(k):
             continue
         t = _dl.get(k, {})
-        l.append(dict(id=k, nom=f["nom"], resume=f["resume"], go=f["go"], compte=f["compte"], essai=f.get("essai", False), perso="lora" in f,
+        l.append(dict(id=k, nom=f["nom"], resume=f["resume"], go=f["go"], compte=f["compte"], essai=f.get("essai", False), perso="lora" in f, partage=f.get("partage"),
                       page="https://huggingface.co/" + f["repo"], installee=dossier(k) is not None, compatible=compatible(k),
                       telechargement={c: t[c] for c in ("etat", "fait", "total", "message")} if t else None))
     return dict(ias=l, libre=libre, connecte=connecte())

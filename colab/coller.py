@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from PIL import Image
 
 SUFFIXE = " - SmartStitch"
+DEJA = (SUFFIXE.lower(), " - switch")            # dossiers deja colles, y compris a la main
 IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 Image.MAX_IMAGE_PIXELS = None
 
@@ -21,11 +22,33 @@ def series(racine, filtre=""):
     r = []
     for d in sorted(os.listdir(racine)):
         p = os.path.join(racine, d)
-        if os.path.isdir(p) and not d.startswith(".") and SUFFIXE not in d and filtre.strip().lower() in d.lower():
+        if os.path.isdir(p) and not d.startswith(".") and not d.lower().rstrip().endswith(DEJA) and filtre.strip().lower() in d.lower():
             z = sorted((f for f in os.listdir(p) if f.lower().endswith(".zip")), key=_cle)
             if z:
                 r.append((p, z))
     return r
+
+
+def compter(racine):
+    """Nombre d'images dans les zips de chaque dossier (lit seulement la liste des fichiers, pas les images)."""
+    total = 0
+    for d in sorted(os.listdir(racine)):
+        p = os.path.join(racine, d)
+        zs = [f for f in os.listdir(p) if f.lower().endswith(".zip")] if os.path.isdir(p) else []
+        if not zs:
+            continue
+        n = 0
+        for f in zs:
+            try:
+                with zipfile.ZipFile(os.path.join(p, f)) as z:
+                    n += sum(x.lower().endswith(IMAGES + (".psd",)) and "__MACOSX" not in x for x in z.namelist())
+            except (zipfile.BadZipFile, OSError):
+                print(f"  {f} : illisible")
+        colle = d.lower().rstrip().endswith(DEJA)
+        total += n if colle else 0
+        print(f"{d} : {len(zs)} chapitres, {n} images", flush=True)
+    print(f"\nTotal des dossiers collés : {total} images")
+    return total
 
 
 def _images(dossier):

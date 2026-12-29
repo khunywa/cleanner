@@ -3,6 +3,7 @@ __pycache__/
 fichiers/
 models/*.onnx
 models/phrases/
+models/loras/
 bench/data/
 bench/runs/
 perf/

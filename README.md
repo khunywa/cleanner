@@ -90,6 +90,8 @@ python -m venv .venv
 Les scripts `.bat` cherchent Python dans `.venv`, puis dans `%USERPROFILE%\sdenv\.venv`. La variable `CLEAN_PYTHON` permet d'en indiquer un autre.
 </details>
 
+**FLUX.2 entraînée sur tes pages :** `colab/entrainer_flux2.ipynb` ([ouvrir dans Colab](https://colab.research.google.com/github/khunywa/cleanner/blob/essai-colab/colab/entrainer_flux2.ipynb)) lui apprend tes chapitres et donne un fichier `klein.safetensors`. Pose-le dans `models/loras/`, relance `installer.bat` une fois, et « FLUX.2 entraînée » apparaît dans le menu.
+
 ## Utilisation
 
 Lance `lancer_app.bat`. L'app s'ouvre dans le navigateur sur http://127.0.0.1:7860 ; laisse la fenêtre de commande ouverte tant que tu l'utilises.

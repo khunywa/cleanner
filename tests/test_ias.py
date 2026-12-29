@@ -198,3 +198,17 @@ def test_phrase_lue_une_seule_fois(monkeypatch, tmp_path):
 def test_taille_de_calcul():
     assert generation._taille(300, "sdxl") == generation._taille(300, "rorem") == 1024      # SDXL inchange
     assert [generation._taille(s, "klein") for s in (300, 689, 800, 1500)] == [768, 768, 832, 1024]
+
+
+def test_flux2_entrainee(cache, tmp_path, monkeypatch):
+    """N'apparait qu'avec son fichier, partage FLUX.2 klein, et ne peut pas l'effacer."""
+    monkeypatch.setenv("CLEAN_LORAS", str(tmp_path / "loras"))
+    _poser(cache, "klein"); ids = lambda: {i["id"]: i for i in ias.etat()["ias"]}
+    assert "klein_perso" not in ids()
+    with pytest.raises(ValueError, match="models/loras"):
+        ias.lora("klein_perso")
+    (tmp_path / "loras").mkdir(); (tmp_path / "loras" / "klein.safetensors").write_bytes(b"x")
+    i = ids()["klein_perso"]; assert i["installee"] and i["perso"] and not ids()["klein"]["perso"]
+    with pytest.raises(ValueError, match="partage"):
+        ias.supprimer("klein_perso")
+    assert ias.dossier("klein") and ias.lora("klein") is None

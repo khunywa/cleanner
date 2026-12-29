@@ -41,6 +41,32 @@ CATALOGUE = {
 }
 
 
+# La meme FLUX.2 klein, avec ce que la team lui a appris (colab/entrainer_flux2.ipynb). Un petit fichier s'ajoute a elle :
+# elle n'apparait dans le menu que si ce fichier est la.
+PERSO = "klein_perso"
+CATALOGUE[PERSO] = dict(CATALOGUE["klein"], nom="FLUX.2 entraînée", lora="klein.safetensors",
+                        resume="FLUX.2 klein entraînée sur tes propres pages.")
+
+
+def lora(ia):
+    """Fichier d'entrainement de l'IA, ou None. Leve ValueError s'il en faut un et qu'il manque."""
+    n = fiche(ia).get("lora")
+    if not n:
+        return None
+    p = os.path.join(os.environ.get("CLEAN_LORAS") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "loras"), n)
+    if not os.path.isfile(p):
+        raise ValueError(f"Il manque le fichier d'entraînement models/loras/{n}.")
+    return p
+
+
+def _presente(ia):
+    try:
+        lora(ia); return True
+    except ValueError:
+        return False
+
+
 def fiche(ia):
     if ia not in CATALOGUE:
         raise ValueError(f"IA inconnue : {ia}")
@@ -175,6 +201,8 @@ def annuler(ia):
 
 def supprimer(ia):
     """Retire l'IA du disque (elle pourra etre retelechargee)."""
+    if fiche(ia).get("lora"):
+        raise ValueError("Elle partage ses fichiers avec FLUX.2 klein : efface plutôt celle-ci.")
     if _dl.get(ia, {}).get("etat") == "en cours":
         raise ValueError("Annule d'abord le téléchargement.")
     # par l'outil de Hugging Face : selon sa version, les gros fichiers sont dans un dossier commun a toutes les IA
@@ -223,8 +251,10 @@ def etat():
         pass
     l = []
     for k, f in CATALOGUE.items():
+        if not _presente(k):
+            continue
         t = _dl.get(k, {})
-        l.append(dict(id=k, nom=f["nom"], resume=f["resume"], go=f["go"], compte=f["compte"], essai=f.get("essai", False),
+        l.append(dict(id=k, nom=f["nom"], resume=f["resume"], go=f["go"], compte=f["compte"], essai=f.get("essai", False), perso="lora" in f,
                       page="https://huggingface.co/" + f["repo"], installee=dossier(k) is not None, compatible=compatible(k),
                       telechargement={c: t[c] for c in ("etat", "fait", "total", "message")} if t else None))
     return dict(ias=l, libre=libre, connecte=connecte())
@@ -285,6 +315,10 @@ def charger(ia, appareil="cuda"):
         import diffusers
         p = getattr(diffusers, f["classe"]).from_pretrained(d, text_encoder=None, tokenizer=None,
                                                             torch_dtype=torch.bfloat16).to(appareil)
+    appris = lora(ia)
+    if appris:                      # fondu dans l'IA : ni plus lent, ni plus gros en memoire
+        p.load_lora_weights(os.path.dirname(appris), weight_name=os.path.basename(appris))
+        p.fuse_lora(); p.unload_lora_weights()
     if hasattr(p, "set_progress_bar_config"):
         p.set_progress_bar_config(disable=True)
     return p

@@ -301,11 +301,11 @@ def entrainer(travail, pas=600, rang=16, lr=1e-4, taille=None, sauver=50, appare
 TOUTES = ("sdxl", "sdxl_perso", "rorem", "rorem_perso", "klein", "klein_perso", "zimage", "flux3")
 
 
-def comparer(travail, choix=TOUTES, versions=1, montrer=None):
+def comparer(travail, choix=TOUTES, versions=1, montrer=None, sortie="comparaison"):
     """Avant / apres entrainement, avec le code de dessin de l'app. Planches et mesures sur le Drive."""
     os.environ["CLEAN_LORAS"] = os.path.join(travail, "loras")
     d, _, test, reelles = lire_paires(travail)
-    out = os.path.join(travail, "comparaison"); os.makedirs(out, exist_ok=True)
+    out = os.path.join(travail, sortie); os.makedirs(out, exist_ok=True)
     lire = lambda e, c, m="RGB": np.array(Image.open(os.path.join(d, e[c])).convert(m))
     zones = []
     for e in reelles + test:

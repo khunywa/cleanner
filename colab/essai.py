@@ -88,8 +88,8 @@ def telecharger(ia):
 
 def _planche(cases, chemin, cote=512):
     try:
-        police = ImageFont.load_default(24)
-    except TypeError:
+        police = ImageFont.truetype("DejaVuSans.ttf", 24)      # celle de Pillow n'a pas les accents
+    except OSError:
         police = ImageFont.load_default()
     n = min(3, len(cases)); r = (len(cases) + n - 1) // n
     im = Image.new("RGB", (n * cote, r * (cote + 36)), "white"); d = ImageDraw.Draw(im)

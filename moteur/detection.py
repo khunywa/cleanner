@@ -5,7 +5,7 @@ import numpy as np, cv2
 from scipy import ndimage
 import profil
 from profil import etape
-from . import modeles
+from . import lettres, modeles
 from .modeles import MODELS_DIR
 
 
@@ -63,7 +63,8 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40, coreen=False):
         dessine = (dessine or [bx, by, bw, bh] in sfx_unis or _sfx_isole(seg, bx, by, bw, bh, score, lignes)) \
             and lang != "latin"
         if dessine:
-            ok = sfx and (score >= 0.3 or _surete(seg, bx, by, bw, bh) >= OUBLI_SUR)
+            ok = sfx and (score >= 0.3 or _surete(seg, bx, by, bw, bh) >= OUBLI_SUR) \
+                and not (score < 0.6 and _pixels_epars(seg, bx, by, bw, bh))
         elif latin:
             ok = score >= 0.6 and not _dans_la_liste(lignes, ign)
         else:  # coreen, japonais, chinois : un bloc incertain ne compte que s'il est pose sur un fond uni (bulle)
@@ -118,6 +119,7 @@ def _masque_final(base, seg, keep, lines, drop, seuil, aire_min, signes):
     if gn:
         gsz = ndimage.sum(m, glab, range(1, gn + 1))
         m = (m * np.isin(glab, np.nonzero(gsz >= 4 * aire_min)[0] + 1)).astype(np.uint8)
+    m = lettres.completer(base, m, (drop > 0) & (keep == 0))
     m = np.maximum(m, signes)   # apres le tri par taille : un point fait moins de aire_min pixels
     # agrandit pour couvrir le contour blanc / l'anti-aliasing autour des lettres
     m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) * 255
@@ -337,6 +339,13 @@ def _surete(seg, bx, by, bw, bh):
     """Probabilite moyenne des pixels de texte du bloc."""
     s = seg[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)]
     return float(s[s > 0.3].mean()) if (s > 0.3).any() else 0.0
+
+
+def _pixels_epars(seg, bx, by, bw, bh):
+    """Feuillage, racines, reflets pris pour un SFX : quelques pixels peu surs, eparpilles dans un grand bloc (3 % du
+    bloc, surete 0.5-0.65). Un vrai SFX en remplit au moins 13 %."""
+    s = seg[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)]
+    return s.size > 0 and float((s > 0.3).mean()) < 0.05 and _surete(seg, bx, by, bw, bh) < 0.7
 
 
 def _petits_caracteres(seg, bx, by, bw, bh):

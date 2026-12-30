@@ -38,17 +38,22 @@ def _formes(m, zone, bord, aire=12):
     return m, float(m.sum()) / total
 
 
-def _candidats(lab, zone, seg):
-    """Decoupages possibles des lettres."""
-    yield seg > 0.3
+def _couleurs(lab, zone, nombres):
+    """Decoupages par couleur : les pixels de la zone sont ranges en k couleurs."""
     px = lab[zone]
     ech = px[np.random.default_rng(0).choice(len(px), min(len(px), 6000), replace=False)]
-    for k in (4, 8):
+    for k in nombres:
         cv2.setRNGSeed(1)
         _, _, c = cv2.kmeans(ech, k, None, (3, 20, 0.5), 2, cv2.KMEANS_PP_CENTERS)
         pres = np.linalg.norm(lab[:, :, None] - c[None, None], axis=3).argmin(2)
         for i in range(k):
             yield pres == i
+
+
+def _candidats(lab, zone, seg):
+    """Decoupages possibles des lettres."""
+    yield seg > 0.3
+    yield from _couleurs(lab, zone, (4, 8))
     L = lab[..., 0]
     for t in (15, 31, 61):
         for op in (cv2.MORPH_TOPHAT, cv2.MORPH_BLACKHAT):
@@ -134,3 +139,78 @@ def affiner(base, region):
             m = zone; rates += 1
         out[y0:y1, x0:x1][m] = 255
     return out, rates
+
+
+# --- grosses lettres trouvees par le detecteur ---
+GROSSE = 45        # hauteur (px, page de 720 de large) a partir de laquelle le detecteur ne voit souvent que le bord
+BORD_VU = 0.3      # part du bord d'une forme deja vue par le detecteur : en dessous, elle n'est pas ajoutee
+CONTRASTE = 5.0    # une couleur de lettre est au moins 5 fois plus frequente sur les pixels vus que sur le decor
+PASSES = 2
+PORTEE = 8         # largeur maximale du contour ajoute (px)
+TRAIT = 0.2        # demi-epaisseur maximale d'un trait, par rapport a la hauteur des lettres
+
+
+def completer(base, m, interdit=None):
+    """m : pixels de lettres (0/1) vus par le detecteur, avant elargissement. Sur les grosses lettres il ne suit
+    souvent que le contour : l'interieur, une jambe ou un bout de lettre manquent. On ajoute les formes de couleur
+    unie dont il a deja vu le bord, puis leur contour. interdit : pixels a ne jamais ajouter. Renvoie le masque
+    complete (0/1)."""
+    H, W = m.shape; ech = min(max(W / 720, 0.8), 2.5); out = m.copy()
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(m, np.ones((25, 25), np.uint8)), connectivity=8)
+    for i in range(1, n):
+        x, y, w, h, _ = st[i]; g = ((lab[y:y + h, x:x + w] == i) & (m[y:y + h, x:x + w] > 0)).astype(np.uint8)
+        _, _, s2, _ = cv2.connectedComponentsWithStats(cv2.dilate(g, np.ones((7, 7), np.uint8)), connectivity=8)
+        haut = max(s2[1:, 3], default=0) - 6
+        if haut < GROSSE * ech:
+            continue
+        d = int(haut) + 12
+        coin = np.s_[max(y - d, 0):y + h + d, max(x - d, 0):x + w + d]
+        debut = out[coin].copy()
+        for _ in range(PASSES):   # une lettre completee peut en toucher une autre, plus loin dans le mot
+            avant = out[coin].copy(); plus = _completer_groupe(base[coin], avant, haut)
+            if interdit is not None:
+                plus = plus & (interdit[coin] == 0)
+            if not (plus & (avant == 0)).any():
+                break
+            out[coin] = avant | plus
+        if (out[coin] != debut).any():
+            plus = _contour(base[coin], out[coin])
+            out[coin] |= plus if interdit is None else plus & (interdit[coin] == 0)
+    return out
+
+
+def _completer_groupe(rgb, vus, haut):
+    lab = cv2.cvtColor(rgb.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+    lisse = cv2.GaussianBlur(lab, (0, 0), 0.7)
+    loin = cv2.distanceTransform(1 - vus, cv2.DIST_L2, 5)
+    zone = loin <= 0.35 * haut; decor = zone & (loin > 10); pres = loin <= 3
+    out = np.zeros(vus.shape, bool)
+    if decor.sum() < 200:
+        return out
+    for c in _couleurs(lisse, zone, (4, 8, 12)):
+        ici, ailleurs = float(c[vus > 0].mean()), float(c[decor].mean())
+        if ici < 0.03 or ici < CONTRASTE * ailleurs:   # couleur du decor, pas des lettres
+            continue
+        k, l, st, _ = cv2.connectedComponentsWithStats(c.astype(np.uint8), connectivity=4)
+        for j in range(1, k):
+            x, y, w, h, a = st[j]
+            if a < 30 or h > 2.2 * haut:
+                continue
+            f = l[y:y + h, x:x + w] == j; coin = np.s_[y:y + h, x:x + w]
+            if zone[coin][f].mean() < 0.98:      # le decor sort de la zone, une lettre non
+                continue
+            f8 = np.pad(f.astype(np.uint8), 1)
+            if cv2.distanceTransform(f8, cv2.DIST_L2, 5).max() > TRAIT * haut:   # un aplat, pas un trait
+                continue
+            bord = f & (cv2.erode(f8, np.ones((3, 3), np.uint8))[1:-1, 1:-1] == 0)
+            if pres[coin][bord].mean() >= BORD_VU:
+                out[coin] |= f
+    return out
+
+
+def _contour(rgb, lettres):
+    """Lettres elargies de leur contour. Le masque final est encore elargi de 4 px ensuite : on les enleve ici."""
+    lisse = cv2.GaussianBlur(cv2.cvtColor(rgb.astype(np.float32) / 255, cv2.COLOR_RGB2LAB), (0, 0), 0.7)
+    zone = cv2.distanceTransform(1 - lettres, cv2.DIST_L2, 5) <= PORTEE_MAX + 14
+    r = min(_portee(lisse, lettres, zone), PORTEE) - 4
+    return cv2.dilate(lettres, _rond(2 * r + 1)) if r > 0 else lettres

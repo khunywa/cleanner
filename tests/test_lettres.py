@@ -58,3 +58,38 @@ def test_api_lettres(sans_detecteur, monkeypatch, tmp_path):
     assert c.post("/api/lettres", json=q | {"x": 300}).status_code == 400      # depasse de la page
     assert c.post("/api/lettres", json=q | {"zone": "x"}).status_code == 400
     assert c.post("/api/lettres", json=q | {"path": "C:/n/existe/pas.psd"}).status_code == 404
+
+
+def _mot_vu_par_le_bord(H=400, W=720):
+    """Grosses lettres roses a contour blanc sur un decor raye, dont le detecteur n'a vu que le bord."""
+    base = np.zeros((H, W, 3), np.uint8); base[:] = (60, 40, 35); base[::6] = (75, 52, 46)
+    plein = np.zeros((H, W), np.uint8)
+    for x in (120, 280, 440):
+        cv2.rectangle(plein, (x, 120), (x + 34, 280), 1, -1); cv2.rectangle(plein, (x, 246), (x + 110, 280), 1, -1)
+    contour = cv2.dilate(plein, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+    base[contour > 0] = 255; base[plein > 0] = (250, 170, 200)
+    vus = contour - cv2.erode(plein, np.ones((9, 9), np.uint8))
+    vus[250:, 480:] = 0          # un bout de la derniere lettre n'est pas vu du tout
+    return base, plein, contour, vus
+
+
+def test_completer_remplit_les_grosses_lettres():
+    base, plein, contour, vus = _mot_vu_par_le_bord()
+    m = lettres.completer(base, vus)
+    assert vus[plein > 0].mean() < 0.6 and m[plein > 0].mean() > 0.99
+    loin = cv2.dilate(contour, np.ones((25, 25), np.uint8)) == 0
+    assert not m[loin].any()                       # rien du decor
+    assert (m >= vus).all()                        # et rien n'est retire
+
+
+def test_completer_respecte_les_blocs_refuses():
+    base, plein, _, vus = _mot_vu_par_le_bord()
+    interdit = np.zeros_like(vus, bool); interdit[:, 430:] = True
+    m = lettres.completer(base, vus, interdit)
+    assert (m[interdit] == vus[interdit]).all() and m[:, :420][plein[:, :420] > 0].mean() > 0.99
+
+
+def test_completer_laisse_les_petites_lettres():
+    base = np.full((200, 720, 3), 255, np.uint8); cv2.putText(base, "HELLO THERE", (100, 100), 0, 1, (0, 0, 0), 3)
+    vus = (base[..., 0] < 128).astype(np.uint8)
+    assert (lettres.completer(base, vus) == vus).all()

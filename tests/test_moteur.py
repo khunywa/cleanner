@@ -652,6 +652,16 @@ def test_sfx_oublie_par_le_detecteur(monkeypatch):
         assert not _detecter_sans_bloc(monkeypatch, base, seg, [], coreen=True), fond
 
 
+def test_feuillage_pas_pris_pour_un_sfx():
+    from moteur import detection
+    r = np.random.default_rng(0)
+    feuilles = np.where(r.random((200, 200)) < 0.03, 0.5, 0).astype(np.float32)
+    assert detection._pixels_epars(feuilles, 0, 0, 200, 200)
+    lettres = np.zeros((200, 200), np.float32); lettres[60:140, 40:70] = lettres[110:140, 40:120] = 0.6
+    assert not detection._pixels_epars(lettres, 0, 0, 200, 200)
+    assert not detection._pixels_epars(np.where(feuilles > 0, 0.9, 0), 0, 0, 200, 200)   # peu de pixels, mais surs
+
+
 def test_petits_signes_sans_le_bord_de_la_bulle():
     from moteur.detection import _petits_signes
     base, seg = _bloc("uni", 8, 40)

@@ -1,6 +1,6 @@
 """Detection du texte : comic-text-detector (blocs + pixels de texte), relecture OCR des blocs (coreen,
 liste "ne pas effacer", titres stylises), puis masque final avec les effets colles au texte."""
-import os, re, time
+import os, re, time, unicodedata
 import numpy as np, cv2
 from scipy import ndimage
 import profil
@@ -16,7 +16,7 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40, coreen=False):
     Chaque bloc est relu par l'OCR, puis :
       - texte latin : efface, sauf s'il est dans la liste "ne pas effacer" ;
       - texte coreen, japonais ou chinois : garde, sauf si coreen=True ;
-      - SFX dessine (grandes lettres epaisses, pas en alphabet latin) : garde, sauf si sfx=True."""
+      - SFX dessine (grandes lettres epaisses ; en alphabet latin, un seul mot ou le meme repete) : garde, sauf si sfx=True."""
     modeles.detecteur_cpu()
     H, W = base.shape[:2]
     seg = np.zeros((H, W), np.float32)
@@ -60,8 +60,9 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40, coreen=False):
     for (bx, by, bw, bh), score, lignes, lang in blocs:
         latin = lang == "latin" or (page_latine and (lang is None or _latin_douteux(lignes)))
         dessine, uni = genre_bloc(base, seg, bx, by, bw, bh, score)
-        dessine = (dessine or [bx, by, bw, bh] in sfx_unis or _sfx_isole(seg, bx, by, bw, bh, score, lignes)) \
-            and lang != "latin"
+        dessine = dessine or [bx, by, bw, bh] in sfx_unis or _sfx_isole(seg, bx, by, bw, bh, score, lignes)
+        if lang == "latin":   # titre ou cri stylise : du texte ; "BOOM", "TAP TAP" : un SFX comme les autres
+            dessine = dessine and onomatopee([t for t, c in lignes if c >= 0.5])
         if dessine:
             ok = sfx and (score >= 0.3 or _surete(seg, bx, by, bw, bh) >= OUBLI_SUR) \
                 and not (score < 0.6 and _pixels_epars(seg, bx, by, bw, bh))
@@ -71,10 +72,14 @@ def detect_text(base, sfx=False, seuil=0.3, aire_min=40, coreen=False):
             ok = (coreen and (score >= 0.6 or uni >= FOND_UNI)
                   and not _petits_caracteres(seg, bx, by, bw, bh))
         if not ok and score < 0.6 and (dessine or latin or uni < FOND_UNI):
-            # bloc incertain = SFX coreen OU titre stylise (SOUND SWORD!, IRON CROW!...) : on relit plus large,
+            # bloc incertain = SFX OU titre stylise (SOUND SWORD!, IRON CROW!...) : on relit plus large,
             # et on garde seulement les lignes ou l'OCR trouve un vrai mot en alphabet latin
             with etape("ocr"):
-                qs = is_latin(base, bx, by, bw, bh, ign)
+                lues = lignes_latines(base, bx, by, bw, bh, ign)
+            qs = [q for q, _ in lues]
+            if dessine and not sfx and _relu_sfx(lues, (bx, by, bw, bh)):
+                qs = []
+                drop[max(int(by), 0):int(by + bh), max(int(bx), 0):int(bx + bw)] = 1   # ne rien en laisser prendre
             profil.compte("blocs_gardes" if qs else "blocs_ignores")
             with etape("masques"):
                 for q in qs:  # la ligne lue par l'OCR couvre aussi les lettres que le detecteur rate
@@ -373,7 +378,7 @@ def _blocs_oublies(base, seg, boites):
     vu = np.zeros((H, W), bool)
     for bx, by, bw, bh in boites:
         vu[max(int(by) - 8, 0):int(by + bh) + 8, max(int(bx) - 8, 0):int(bx + bw) + 8] = True
-    out, sfx_unis = [], []   # score 0.6 = sur ; 0.59 = SFX, ou titre stylise que is_latin saura lire
+    out, sfx_unis = [], []   # score 0.6 = sur ; 0.59 = SFX, ou titre stylise que lignes_latines saura lire
 
     def essayer(zone, y, x, ecart, couper):
         lab, _ = ndimage.label(cv2.dilate(zone, np.ones((ecart, ecart), np.uint8)))
@@ -458,8 +463,33 @@ def _dans_la_liste(lignes, ign):
     return bool(garder) and not any(keep_line(t, ign) and re.search(r"[A-Za-z]{2,}", t) for t in lues)
 
 
-def is_latin(base, bx, by, bw, bh, ign=()):
-    """Lignes de texte latin lues par l'OCR dans le bloc (mot >= 2 lettres, confiance >= 0.8),
+# mots courts souvent cries en grosses lettres sur le dessin : du dialogue, pas une onomatopee
+MOTS_DITS = set("""no yes yeah stop wait run go die help hey what why who where how now never please sorry thanks hello
+father mother brother sister master sir boss you me him her them us quickly move attack fire
+non oui arrete arretez attends attendez cours courez meurs aide quoi pourquoi qui comment jamais pardon merci
+pere mere frere soeur maitre patron vite attaque feu""".split())
+
+
+def onomatopee(textes):
+    """Vrai si un texte latin dessine sur l'image est un SFX : un seul mot, ou le meme repete ("TAP TAP"). Plusieurs
+    mots differents font une phrase ou un titre."""
+    mots = re.findall(r"[a-z]+", unicodedata.normalize("NFKD", " ".join(textes)).encode("ascii", "ignore").decode().lower())
+    # les lettres etirees ou mal decoupees d'un meme cri ("RRNY", "R", "R") ne comptent pas comme des mots
+    longs = {m for m in mots if len(m) >= 3} or set(mots)
+    return len(longs) == 1 and not longs & MOTS_DITS
+
+
+def _relu_sfx(lues, boite):
+    """Relecture large d'un bloc incertain : ne juger que les lignes de meme taille que celle du bloc, une bulle
+    voisine peut avoir ete lue avec."""
+    haut = [(max(np.linalg.norm(q[3] - q[0]), np.linalg.norm(q[2] - q[1])), q, t) for q, t in lues]
+    bx, by, bw, bh = boite
+    dedans = [h for h, q, _ in haut if bx - 8 <= q[:, 0].mean() <= bx + bw + 8 and by - 8 <= q[:, 1].mean() <= by + bh + 8]
+    return not dedans or onomatopee([t for h, _, t in haut if h >= 0.6 * max(dedans)])
+
+
+def lignes_latines(base, bx, by, bw, bh, ign=()):
+    """Lignes de texte latin lues par l'OCR dans le bloc (mot >= 2 lettres, confiance >= 0.8) : (cadre, texte),
     en coordonnees de la page. Liste vide = pas du texte latin (ex. SFX coreen)."""
     _ocr = modeles.ocr()
     H, W = base.shape[:2]
@@ -471,6 +501,6 @@ def is_latin(base, bx, by, bw, bh, ign=()):
         return []
     # unclip_ratio 1.3 : cadres serres autour des lettres (le masque est agrandi plus tard)
     res, _ = _ocr(cv2.cvtColor(base[y0:y1, x0:x1], cv2.COLOR_RGB2BGR), unclip_ratio=1.3)
-    return [np.array(q, np.float32) + [x0, y0] for q, txt, conf in res or []
+    return [(np.array(q, np.float32) + [x0, y0], txt) for q, txt, conf in res or []
             if float(conf) >= 0.8 and any(len(w) >= 2 for w in re.findall(r"[A-Za-z]+", txt))
             and keep_line(txt, ign)]

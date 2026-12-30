@@ -632,7 +632,7 @@ def _detecter_sans_bloc(monkeypatch, base, seg, lu, **options):
     monkeypatch.setattr(modeles, "detecteur_cpu", lambda: None)
     monkeypatch.setattr(modeles, "passe_detecteur", lambda inp, gpu: (np.zeros((1, 1, 5), np.float32), carte))
     monkeypatch.setattr(detection, "lire_bloc", lambda *a: lu)
-    monkeypatch.setattr(detection, "is_latin", lambda *a: [])
+    monkeypatch.setattr(detection, "lignes_latines", lambda *a: [])
     return M.detect_text(base, **options).any()
 
 
@@ -650,6 +650,36 @@ def test_sfx_oublie_par_le_detecteur(monkeypatch):
         base, seg = _bloc(fond, 20, 120)
         assert _detecter_sans_bloc(monkeypatch, base, seg, [], sfx=True), fond
         assert not _detecter_sans_bloc(monkeypatch, base, seg, [], coreen=True), fond
+
+
+@pytest.mark.parametrize("textes, sfx", [
+    (["SHINK"], True), (["PAUSE!"], True), (["TAP", "TAP"], True), (["RRNY", "R", "R"], True), (["CRAC"], True),
+    (["SOUND SWORD!"], False), (["IRON", "CROW!"], False), (["RUN!"], False), (["ARRÊTE !"], False),
+    (["ATTRIBUTES ARE LOCKED", "AND FIRE."], False), ([], False),
+])
+def test_onomatopee_latine(textes, sfx):
+    from moteur import detection
+    assert detection.onomatopee(textes) == sfx
+
+
+@pytest.mark.parametrize("lu, garde", [("SHINK", True), ("SOUND SWORD", False)])
+@pytest.mark.parametrize("score", [0.8, 0.4])
+def test_sfx_latin_garde_par_defaut(monkeypatch, lu, garde, score):
+    """Un SFX anglais n'est efface que si SFX est coche, qu'il soit lu du premier coup ou a la relecture."""
+    from moteur import detection, modeles
+    base, seg = _bloc("dessin", 20, 120)
+    ys, xs = np.nonzero(seg > 0.3); x0, y0, x1, y1 = xs.min(), ys.min(), xs.max(), ys.max()
+    blk = np.array([[[(x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, score]]], np.float32)
+    carte = np.zeros((1, 1, 1024, 1024), np.float32); carte[0, 0, :seg.shape[0], :seg.shape[1]] = seg
+    quad = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32)
+    monkeypatch.setattr(modeles, "DETECT_GPU", False)
+    monkeypatch.setattr(modeles, "detecteur_cpu", lambda: None)
+    monkeypatch.setattr(modeles, "passe_detecteur", lambda inp, gpu: (blk, carte))
+    monkeypatch.setattr(detection, "lire_bloc", lambda *a: [(lu, 0.97)] if score > 0.6 else [("Z", 0.33)])
+    monkeypatch.setattr(detection, "lignes_latines", lambda *a: [(quad, lu)])
+    monkeypatch.setattr(detection, "ignore_list", lambda: [])
+    assert M.detect_text(base).any() != garde
+    assert M.detect_text(base, sfx=True).any()
 
 
 def test_feuillage_pas_pris_pour_un_sfx():
